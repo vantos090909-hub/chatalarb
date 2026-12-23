@@ -1,3 +1,6 @@
+-- Not in use. Chat data (people, messages, friends, ignores) lives in Netlify Database: see db/schema.ts.
+-- Supabase only handles member sign-in. None of the tables below were ever created.
+--
 -- profiles (member accounts) lives in migrations/20261223060000_member_profiles.sql.
 -- Run that first: the tables below reference it.
 
