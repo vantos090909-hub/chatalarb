@@ -1,5 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { ChatMessage, GlobalAlert, Profile, Room } from '../chat';
+import { AccountBar } from '../../../../src/auth/AccountBar';
+import { EntryScreen, LoadFailedScreen, LoadingScreen, NewPasswordScreen } from '../../../../src/auth/EntryScreen';
+import { messageForCode } from '../../../../src/auth/messages';
+import { useMember } from '../../../../src/auth/useMember';
+import { authRedirect } from '../../../../src/lib/supabase';
 
 const INITIAL_ROOMS: Room[] = [
   {
@@ -32,8 +37,75 @@ const INITIAL_PROFILE: Profile = {
   bio: '',
 };
 
+// Kept for the tab only, so a refresh does not send a guest back to the entry screen.
+const GUEST_NAME_KEY = 'chat-guest-name';
+
 export function App() {
-  const [profile, setProfile] = useState<Profile>(INITIAL_PROFILE);
+  const { session, member, loading, loadFailed, retry, rename, signOut } = useMember();
+  const [guestName, setGuestName] = useState(() => sessionStorage.getItem(GUEST_NAME_KEY));
+  const [askedToSignIn, setAskedToSignIn] = useState(false);
+  const [recovering, setRecovering] = useState(authRedirect.isRecovery);
+  const [redirectError, setRedirectError] = useState(authRedirect.errorCode);
+
+  function enterAsGuest(name: string) {
+    sessionStorage.setItem(GUEST_NAME_KEY, name);
+    setGuestName(name);
+  }
+
+  function leaveGuest() {
+    sessionStorage.removeItem(GUEST_NAME_KEY);
+    setGuestName(null);
+  }
+
+  // A member who signs out returns to the entry screen, not to an earlier guest visit.
+  useEffect(() => {
+    if (!session) return;
+    leaveGuest();
+    setAskedToSignIn(false);
+    setRedirectError(null);
+  }, [session]);
+
+  if (session && recovering) return <NewPasswordScreen onDone={() => setRecovering(false)} />;
+  if (session && loadFailed) return <LoadFailedScreen onRetry={retry} onSignOut={signOut} />;
+  if (member) {
+    return <Chat profile={member} account={<AccountBar member={member} onRename={rename} onSignOut={signOut} />} />;
+  }
+  if (loading || session) return <LoadingScreen />;
+  if (guestName !== null && !redirectError) {
+    return (
+      <Chat
+        profile={{ ...INITIAL_PROFILE, username: guestName }}
+        account={
+          <>
+            <span className="max-w-32 truncate text-sm text-slate-300">{guestName}</span>
+            <button
+              type="button"
+              onClick={() => {
+                setAskedToSignIn(true);
+                leaveGuest();
+              }}
+              className="whitespace-nowrap rounded bg-sky-400 px-3 py-1 text-sm font-bold text-slate-950 hover:bg-sky-300"
+            >
+              دخول الأعضاء
+            </button>
+          </>
+        }
+      />
+    );
+  }
+  return (
+    <EntryScreen
+      initialOption={askedToSignIn || redirectError ? 'member' : null}
+      initialError={redirectError && messageForCode(redirectError)}
+      onGuest={(name) => {
+        setRedirectError(null);
+        enterAsGuest(name);
+      }}
+    />
+  );
+}
+
+function Chat({ profile, account }: { profile: Profile; account: ReactNode }) {
   const [rooms] = useState<Room[]>(INITIAL_ROOMS);
   const [activeRoomId, setActiveRoomId] = useState<string>('room-general');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -75,18 +147,13 @@ export function App() {
 
   return (
     <div dir="rtl" className="min-h-screen bg-[#090d16] text-[#e2e8f0] flex flex-col">
-      <header className="border-b border-slate-800 px-4 py-3 flex items-center justify-between">
+      <header className="border-b border-slate-800 px-4 py-3 flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-lg font-bold text-sky-400">شات العرب</h1>
+          <h1 className="text-lg font-bold text-sky-400 whitespace-nowrap">شات العرب</h1>
           <p className="text-xs text-slate-400">{activeRoom.name}</p>
         </div>
-        <div className="flex items-center gap-2">
-          <input
-            value={profile.username}
-            onChange={(e) => setProfile((p) => ({ ...p, username: e.target.value || 'زائر' }))}
-            className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm w-28"
-            aria-label="اسم المستخدم"
-          />
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {account}
         </div>
       </header>
 
