@@ -126,5 +126,6 @@ export function App() {
             {roomMessages.length === 0 ? (
               <p className="text-sm text-slate-500">لا توجد رسائل بعد في هذه الغرفة.</p>
             ) : (
-              roomMessages.map((msg) => (
+              roomMessages.map((msg) => (<div key={msg.id}>{msg.text ?? ""}</div>))}</div>)}</div></main>);}
+
                 
