@@ -1,5 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { isGoogleEnabled, supabase } from '../lib/supabase';
+import type { Gender } from '../../shared/types';
+import { CountrySelect } from '../ui/CountrySelect';
+import { GenderSelect } from '../ui/GenderSelect';
 import { authErrorMessage, messageForCode, NOT_CONFIGURED } from './messages';
 import { FIELD, LABEL, LINK, PRIMARY } from './styles';
 
@@ -27,6 +30,8 @@ interface Props {
 
 export function AuthForm({ view, initialError = null, onViewChange, onPasswordSaved }: Props) {
   const [username, setUsername] = useState('');
+  const [country, setCountry] = useState<string | null>(null);
+  const [gender, setGender] = useState<Gender>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState<'form' | 'google' | null>(null);
@@ -63,7 +68,7 @@ export function AuthForm({ view, initialError = null, onViewChange, onPasswordSa
         const { data, error } = await supabase.auth.signUp({
           email: address,
           password,
-          options: { data: { username: username.trim() }, emailRedirectTo: homeUrl() },
+          options: { data: { username: username.trim(), country, gender }, emailRedirectTo: homeUrl() },
         });
         if (error) throw error;
         if (!data.session) {
@@ -143,6 +148,18 @@ export function AuthForm({ view, initialError = null, onViewChange, onPasswordSa
             />
           </label>
         )}
+        {view === 'signUp' && (
+          <div className="grid grid-cols-2 gap-3">
+            <label className={LABEL}>
+              البلد (اختياري)
+              <CountrySelect value={country} onChange={setCountry} />
+            </label>
+            <label className={LABEL}>
+              الجنس (اختياري)
+              <GenderSelect value={gender} onChange={setGender} />
+            </label>
+          </div>
+        )}
         {view !== 'newPassword' && (
           <label className={LABEL}>
             البريد الإلكتروني
@@ -198,7 +215,7 @@ export function AuthForm({ view, initialError = null, onViewChange, onPasswordSa
           type="button"
           onClick={continueWithGoogle}
           disabled={disabled}
-          className="w-full flex items-center justify-center gap-3 rounded bg-white px-4 py-2.5 font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60"
+          className="btn w-full bg-[#f5f7f6] !font-medium text-[#1f2b2e] hover:bg-white"
         >
           <GoogleLogo />
           {busy === 'google' ? 'جارٍ التحويل إلى جوجل…' : 'المتابعة بحساب جوجل'}
@@ -260,14 +277,14 @@ function ConfirmEmail({ email, justSent, onChangeEmail, onSignIn }: ConfirmEmail
   return (
     <div className="space-y-4">
       <div role="status" className="space-y-2">
-        <p className="text-lg font-bold text-slate-50">أكّد بريدك الإلكتروني</p>
-        <p className="text-sm leading-relaxed text-slate-300">
+        <p className="text-lg font-bold text-ink">أكّد بريدك الإلكتروني</p>
+        <p className="text-sm leading-relaxed text-soft">
           {justSent ? 'افتح رابط التأكيد المرسل إلى' : 'اطلب رابط تأكيد جديداً إلى'}{' '}
-          <bdi className="font-medium text-slate-50 [overflow-wrap:anywhere]">{email}</bdi>، وستدخل بعده مباشرة إلى واجهة
+          <bdi className="font-medium text-ink [overflow-wrap:anywhere]">{email}</bdi>، وستدخل بعده مباشرة إلى واجهة
           الأعضاء.
         </p>
         {justSent && (
-          <p className="text-sm leading-relaxed text-slate-400">
+          <p className="text-sm leading-relaxed text-dim">
             لم تجده؟ ابحث في الرسائل غير المرغوبة. وإن كان لديك حساب بهذا البريد فادخل من «دخول الأعضاء».
           </p>
         )}
@@ -291,7 +308,7 @@ function ConfirmEmail({ email, justSent, onChangeEmail, onSignIn }: ConfirmEmail
 
 function ErrorMessage({ children }: { children: string }) {
   return (
-    <p role="alert" className="rounded border border-red-500/40 bg-red-500/10 px-3 py-2 text-sm text-red-200">
+    <p role="alert" className="rounded-lg border border-rose/40 bg-rose/10 px-3 py-2 text-sm text-rose">
       {children}
     </p>
   );
@@ -301,7 +318,7 @@ function Notice({ children }: { children: string }) {
   return (
     <p
       role="status"
-      className="rounded border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-100 break-words"
+      className="rounded-lg border border-teal/40 bg-teal/10 px-3 py-2 text-sm text-ink break-words"
     >
       {children}
     </p>

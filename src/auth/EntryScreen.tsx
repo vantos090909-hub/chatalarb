@@ -1,19 +1,29 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { ChevronDown, Clock, LogIn, UserPlus, VenetianMask } from 'lucide-react';
+import { GUEST_HOURS, NAME_MAX } from '../../shared/rules';
+import type { Gender } from '../../shared/types';
+import { errorText, type GuestDetails } from '../lib/api';
+import { useEntryLook } from '../lib/site';
+import { Backdrop } from '../ui/Backdrop';
+import { CountrySelect } from '../ui/CountrySelect';
+import { GenderSelect } from '../ui/GenderSelect';
+import { InstallButton } from '../ui/InstallButton';
+import { Khatam } from '../ui/LevelStar';
 import { AuthForm, type AuthView } from './AuthForm';
 import { FIELD, LABEL, LINK, PRIMARY } from './styles';
 
 export type EntryOption = 'guest' | 'member' | 'signUp';
 
-const OPTIONS: { id: EntryOption; title: string; hint: string }[] = [
-  { id: 'guest', title: 'دخول كزائر', hint: 'ادخل الدردشة الآن بلا حساب' },
-  { id: 'member', title: 'دخول الأعضاء', hint: 'ببريدك وكلمة المرور' },
-  { id: 'signUp', title: 'إنشاء حساب جديد', hint: 'سجّل ببريدك ثم أكّده' },
+const OPTIONS: { id: EntryOption; title: string; hint: string; icon: typeof LogIn }[] = [
+  { id: 'guest', title: 'دخول كزائر', hint: 'ادخل الدردشة الآن بلا حساب', icon: VenetianMask },
+  { id: 'member', title: 'دخول الأعضاء', hint: 'ببريدك وكلمة المرور', icon: LogIn },
+  { id: 'signUp', title: 'إنشاء حساب جديد', hint: 'سجّل ببريدك وابدأ من المستوى 5', icon: UserPlus },
 ];
 
 interface Props {
   initialOption: EntryOption | null;
   initialError?: string | null;
-  onGuest: (name: string) => void;
+  onGuest: (details: GuestDetails) => Promise<void>;
 }
 
 export function EntryScreen({ initialOption, initialError = null, onGuest }: Props) {
@@ -22,11 +32,17 @@ export function EntryScreen({ initialOption, initialError = null, onGuest }: Pro
 
   return (
     <Shell>
-      <ul className="divide-y divide-slate-700 overflow-hidden rounded-lg border border-slate-700 bg-slate-900">
-        {OPTIONS.map(({ id, title, hint }) => {
+      <ul className="space-y-3">
+        {OPTIONS.map(({ id, title, hint, icon: Icon }, index) => {
           const expanded = open === id;
           return (
-            <li key={id}>
+            <li
+              key={id}
+              style={{ animationDelay: `${index * 70}ms` }}
+              className={`animate-rise overflow-hidden rounded-2xl border bg-panel transition-colors ${
+                expanded ? 'border-teal/60' : 'border-line hover:border-gold/50'
+              }`}
+            >
               <h2>
                 <button
                   type="button"
@@ -36,26 +52,26 @@ export function EntryScreen({ initialOption, initialError = null, onGuest }: Pro
                     setOpen(expanded ? null : id);
                     setMemberView('signIn');
                   }}
-                  className="flex w-full items-center justify-between gap-4 px-5 py-4 text-right hover:bg-slate-800 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-sky-400"
+                  className="flex w-full items-center gap-4 px-4 py-4 text-start focus-visible:-outline-offset-4"
                 >
-                  <span>
-                    <span className={`block text-lg font-bold ${expanded ? 'text-sky-300' : 'text-slate-50'}`}>
-                      {title}
-                    </span>
-                    <span className="block text-sm text-slate-400">{hint}</span>
-                  </span>
-                  <svg
-                    viewBox="0 0 20 20"
-                    aria-hidden="true"
-                    className={`size-5 shrink-0 text-slate-400 transition-transform motion-reduce:transition-none ${
-                      expanded ? 'rotate-180' : ''
+                  <span
+                    className={`grid size-11 shrink-0 place-items-center rounded-xl ${
+                      expanded ? 'bg-teal text-night' : 'bg-raise text-gold'
                     }`}
                   >
-                    <path d="M5 7.5l5 5 5-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                  </svg>
+                    <Icon className="size-5" aria-hidden="true" />
+                  </span>
+                  <span className="flex-1">
+                    <span className="block text-lg font-bold">{title}</span>
+                    <span className="block text-sm text-soft">{hint}</span>
+                  </span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`size-5 shrink-0 text-dim transition-transform ${expanded ? 'rotate-180' : ''}`}
+                  />
                 </button>
               </h2>
-              <div id={`entry-${id}`} hidden={!expanded} className="px-5 pb-5 pt-3">
+              <div id={`entry-${id}`} hidden={!expanded} className="px-4 pb-5 pt-2">
                 {expanded && id === 'guest' && <GuestForm onGuest={onGuest} />}
                 {expanded && id === 'member' && (
                   <AuthForm
@@ -70,36 +86,70 @@ export function EntryScreen({ initialOption, initialError = null, onGuest }: Pro
           );
         })}
       </ul>
+      <InstallButton className="mt-4" />
     </Shell>
   );
 }
 
-function GuestForm({ onGuest }: { onGuest: (name: string) => void }) {
+function GuestForm({ onGuest }: { onGuest: (details: GuestDetails) => Promise<void> }) {
   const [name, setName] = useState('');
+  const [country, setCountry] = useState<string | null>(null);
+  const [gender, setGender] = useState<Gender>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  function submit(event: FormEvent) {
+  async function submit(event: FormEvent) {
     event.preventDefault();
-    onGuest(name.trim() || 'زائر');
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onGuest({ name: name.trim(), country, gender });
+    } catch (cause) {
+      setError(errorText(cause));
+      setBusy(false);
+    }
   }
 
   return (
     <form onSubmit={submit} className="space-y-4">
       <label className={LABEL}>
         الاسم في الدردشة (اختياري)
-        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={30} className={FIELD} />
+        <input value={name} onChange={(e) => setName(e.target.value)} maxLength={NAME_MAX} className={FIELD} />
       </label>
-      <button type="submit" className={PRIMARY}>
-        دخول الدردشة
+      <div className="grid grid-cols-2 gap-3">
+        <label className={LABEL}>
+          البلد (اختياري)
+          <CountrySelect value={country} onChange={setCountry} />
+        </label>
+        <label className={LABEL}>
+          الجنس (اختياري)
+          <GenderSelect value={gender} onChange={setGender} />
+        </label>
+      </div>
+      <p className="flex gap-2.5 rounded-lg border border-gold/40 bg-gold-deep/40 px-3 py-2.5 text-sm leading-relaxed">
+        <Clock aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-gold" />
+        اسم الزائر مؤقت: يُحذف مع رسائله بعد {GUEST_HOURS / 24} أيام من آخر زيارة. حسابات الأعضاء محفوظة دائماً.
+      </p>
+      {error && (
+        <p role="alert" className="rounded-lg border border-rose/40 bg-rose/10 px-3 py-2 text-sm text-rose">
+          {error}
+        </p>
+      )}
+      <button type="submit" disabled={busy} className={PRIMARY}>
+        {busy ? 'لحظة…' : 'دخول الدردشة'}
       </button>
     </form>
   );
 }
 
+const CARD = 'space-y-4 rounded-2xl border border-line bg-panel p-5';
+
 export function NewPasswordScreen({ onDone }: { onDone: () => void }) {
   return (
     <Shell>
-      <div className="space-y-4 rounded-lg border border-slate-700 bg-slate-900 p-5">
-        <h2 className="text-lg font-bold text-slate-50">كلمة مرور جديدة</h2>
+      <div className={CARD}>
+        <h2 className="text-lg font-bold">كلمة مرور جديدة</h2>
         <AuthForm view="newPassword" onPasswordSaved={onDone} />
         <button type="button" className={`${LINK} text-sm`} onClick={onDone}>
           المتابعة دون تغييرها
@@ -112,8 +162,8 @@ export function NewPasswordScreen({ onDone }: { onDone: () => void }) {
 export function LoadingScreen() {
   return (
     <Shell>
-      <p role="status" className="py-4 text-slate-300">
-        جارٍ تحميل حسابك…
+      <p role="status" className="py-4 text-soft">
+        جارٍ فتح الدردشة…
       </p>
     </Shell>
   );
@@ -122,10 +172,8 @@ export function LoadingScreen() {
 export function LoadFailedScreen({ onRetry, onSignOut }: { onRetry: () => void; onSignOut: () => void }) {
   return (
     <Shell>
-      <div className="space-y-4 rounded-lg border border-slate-700 bg-slate-900 p-5">
-        <p role="alert" className="text-slate-200">
-          تعذّر تحميل حسابك. تحقق من الإنترنت ثم أعد المحاولة.
-        </p>
+      <div className={CARD}>
+        <p role="alert">تعذّر فتح الدردشة. تحقق من الإنترنت ثم أعد المحاولة.</p>
         <button type="button" onClick={onRetry} className={PRIMARY}>
           إعادة المحاولة
         </button>
@@ -138,18 +186,20 @@ export function LoadFailedScreen({ onRetry, onSignOut }: { onRetry: () => void; 
 }
 
 function Shell({ children }: { children: ReactNode }) {
+  const look = useEntryLook();
   useEffect(() => {
     document.title = 'شات العرب';
   }, []);
 
   return (
-    <main
-      dir="rtl"
-      className="min-h-screen bg-[#090d16] px-4 py-10 text-slate-200 md:grid md:grid-cols-[1fr_26rem] md:items-start md:gap-16 md:px-[8vw] md:pt-[16vh]"
-    >
+    <main className="lattice relative min-h-dvh overflow-clip px-5 py-10 md:grid md:grid-cols-[1fr_27rem] md:items-start md:gap-12 md:px-[7vw] md:pt-[15vh]">
+      <Backdrop look={look} />
+      <Khatam className="pointer-events-none absolute -end-24 -top-28 -z-10 size-72 text-gold/25 md:-bottom-[22vh] md:-start-[10vw] md:end-auto md:top-auto md:size-[78vh] md:text-gold/20" />
       <header className="mb-8 md:mb-0">
-        <h1 className="text-4xl font-bold text-sky-400 md:text-7xl">شات العرب</h1>
-        <p className="mt-3 text-base text-slate-300 md:mt-6 md:text-xl">غرف دردشة عربية. اختر طريقة دخولك.</p>
+        <h1 className="font-kufi text-6xl leading-tight text-gold md:text-[7.5rem] md:leading-[1.15]">شات العرب</h1>
+        <p className="mt-2 max-w-md text-base leading-relaxed text-soft md:mt-6 md:text-xl">
+          غرفة لكل بلد عربي، وغرف للموسيقى والألعاب، ورسائل خاصة مع أصدقائك.
+        </p>
       </header>
       <div>{children}</div>
     </main>

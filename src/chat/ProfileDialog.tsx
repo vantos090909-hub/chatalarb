@@ -1,0 +1,182 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Ban, Flag, MessageCircle, UserCheck, UserPlus } from 'lucide-react';
+import { countryName } from '../../shared/countries';
+import { canHaveFriends, ROLE_LABELS, TITLES } from '../../shared/rules';
+import type { Room } from '../../shared/rooms';
+import type { Me, Person, PersonProfile } from '../../shared/types';
+import { errorText, get, post } from '../lib/api';
+import { dateText } from '../lib/dates';
+import type { ChatEngine } from '../lib/engine';
+import { Dialog, ErrorLine, useAction } from '../ui/Dialog';
+import { LevelStar } from '../ui/LevelStar';
+import { Flag as CountryFlag, GenderSign, RoomBadge, TitleBadge } from '../ui/PersonName';
+import { AudioPlayer, PrivateImage } from './Attachment';
+import { IgnoreDialog } from './Conversation';
+import { ManageMember } from './ManageMember';
+import { PersonRow } from './PersonRow';
+import { ReportDialog } from './ReportDialog';
+import { RoomActions } from './RoomActions';
+
+interface Props {
+  engine: ChatEngine;
+  me: Me;
+  person: Person;
+  /** The room on screen, whose messages a report may include. */
+  room: Room;
+  onClose: () => void;
+  onMessage: (person: Person) => void;
+  onProfile: (person: Person) => void;
+  onEdit: () => void;
+}
+
+export function ProfileDialog({ engine, me, person, room, onClose, onMessage, onProfile, onEdit }: Props) {
+  const [profile, setProfile] = useState<PersonProfile | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [ignoring, setIgnoring] = useState(false);
+  const [reporting, setReporting] = useState(false);
+  const { busy, error, run } = useAction();
+  const mine = person.id === me.id;
+  const canBefriend = canHaveFriends(me) && person.role !== 'guest';
+
+  const load = useCallback(async () => {
+    try {
+      setProfile(await get<PersonProfile>(`people/${person.id}`));
+    } catch (cause) {
+      setFailed(errorText(cause));
+    }
+  }, [person.id]);
+
+  useEffect(() => void load(), [load]);
+
+  const shown = profile ?? person;
+  const befriend = (action: 'add' | 'remove') =>
+    run(async () => {
+      await post('friends', { person: person.id, action });
+      await load();
+      engine.poke();
+    });
+
+  if (reporting) return <ReportDialog person={person} room={room} onClose={() => setReporting(false)} />;
+  if (ignoring) return <IgnoreDialog engine={engine} person={person} onClose={() => setIgnoring(false)} onDone={onClose} />;
+
+  return (
+    <Dialog title="الملف الشخصي" onClose={onClose}>
+      <div className="flex items-center gap-4">
+        <LevelStar person={shown} online={shown.online} className="size-20" />
+        <div className="min-w-0">
+          <bdi className="block text-xl font-bold [overflow-wrap:anywhere]" style={{ color: shown.nameColor ?? undefined }}>{shown.name}</bdi>
+          <p className="mt-1 text-sm text-soft">
+            <span className="text-gold">{ROLE_LABELS[shown.role]}</span>
+            {` · المستوى ${shown.points}`}
+            {shown.role !== 'guest' && ` · النقاط ${shown.points}`}
+          </p>
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-sm text-soft">
+            <GenderSign gender={shown.gender} />
+            <CountryFlag country={shown.country} />
+            {countryName(shown.country)}
+            <TitleBadge person={shown} />
+            <RoomBadge person={shown} />
+          </p>
+          {profile?.title && profile.titleEndsAt && (
+            <p className="mt-1 text-sm text-soft">
+              لقب {TITLES[profile.title].label} حتى {dateText(profile.titleEndsAt)}
+            </p>
+          )}
+          {profile?.roleEndsAt && (
+            <p className="mt-1 text-sm text-soft">
+              رتبة {ROLE_LABELS[profile.role]} حتى {dateText(profile.roleEndsAt)}
+            </p>
+          )}
+        </div>
+      </div>
+
+      <ErrorLine>{failed ?? error}</ErrorLine>
+      {!profile && !failed && <div role="status" aria-label="جارٍ التحميل" className="mt-5 h-20 animate-pulse rounded-xl bg-panel" />}
+
+      {profile && (
+        <div className="mt-5 space-y-5">
+          {profile.bio && <p className="whitespace-pre-wrap leading-relaxed [overflow-wrap:anywhere]">{profile.bio}</p>}
+          {profile.story && (
+            <section className="rounded-xl border border-gold/40 bg-panel p-3">
+              <h3 className="mb-2 text-sm font-medium text-gold">ستوري اليوم</h3>
+              {profile.story.mediaId && <PrivateImage mediaId={profile.story.mediaId} alt={`ستوري ${profile.name}`} />}
+              {profile.story.text && <p className="mt-2 leading-relaxed [overflow-wrap:anywhere]">{profile.story.text}</p>}
+            </section>
+          )}
+          {profile.song && (
+            <section className="rounded-xl bg-panel p-3">
+              <AudioPlayer wide key={profile.song.mediaId} mediaId={profile.song.mediaId} label={profile.song.title || 'أغنية الملف'} />
+            </section>
+          )}
+
+          {mine ? (
+            me.role !== 'guest' && (
+              <button type="button" onClick={onEdit} className="btn btn-quiet w-full">
+                تعديل ملفي
+              </button>
+            )
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => onMessage(person)} className="btn btn-main col-span-2">
+                <MessageCircle className="size-5" />
+                رسالة خاصة
+              </button>
+              {profile.ignored ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      await post('ignored', { person: person.id, on: false });
+                      await load();
+                      engine.reload();
+                    })
+                  }
+                  className="btn btn-quiet col-span-2"
+                >
+                  إلغاء التجاهل
+                </button>
+              ) : (
+                <>
+                  {canBefriend && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => befriend(profile.friendState === 'none' || profile.friendState === 'received' ? 'add' : 'remove')}
+                      className="btn btn-quiet"
+                    >
+                      {profile.friendState === 'friends' ? <UserCheck className="size-5 text-teal" /> : <UserPlus className="size-5" />}
+                      {{ none: 'إضافة صديق', received: 'قبول الصداقة', sent: 'إلغاء الطلب', friends: 'إزالة صديق' }[profile.friendState]}
+                    </button>
+                  )}
+                  <button type="button" onClick={() => setIgnoring(true)} className={`btn btn-quiet ${canBefriend ? '' : 'col-span-2'}`}>
+                    <Ban className="size-5" />
+                    تجاهل
+                  </button>
+                </>
+              )}
+              <button type="button" onClick={() => setReporting(true)} className="btn btn-quiet col-span-2 !text-rose">
+                <Flag className="size-5" />
+                إبلاغ عن إساءة
+              </button>
+            </div>
+          )}
+
+          <RoomActions engine={engine} me={me} person={profile} room={room} onChanged={load} />
+          <ManageMember me={me} profile={profile} onChanged={async () => { await load(); engine.reload(); }} />
+
+          {profile.role !== 'guest' && (
+            <section>
+              <h3 className="mb-1 text-sm font-medium text-gold">الأصدقاء</h3>
+              {profile.friends === null && <p className="text-sm text-soft">أخفى هذا العضو قائمة أصدقائه.</p>}
+              {profile.friends?.length === 0 && <p className="text-sm text-soft">لا أصدقاء بعد.</p>}
+              <ul className="-mx-2">
+                {profile.friends?.map((friend) => <PersonRow key={friend.id} person={friend} onOpen={onProfile} />)}
+              </ul>
+            </section>
+          )}
+        </div>
+      )}
+    </Dialog>
+  );
+}

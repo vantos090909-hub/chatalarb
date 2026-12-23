@@ -1,14 +1,205 @@
 @import "tailwindcss";
 
+/* Little height is left: an open phone keyboard, or a phone on its side. */
+@custom-variant short {
+  @media (max-height: 26rem) {
+    @slot;
+  }
+  :root[data-keyboard] & {
+    @slot;
+  }
+}
+
+@theme {
+  --font-sans: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif;
+  --font-kufi: "Reem Kufi Variable", "IBM Plex Sans Arabic", sans-serif;
+
+  --color-night: #0a1519;
+  --color-deep: #0e1d22;
+  --color-panel: #13272d;
+  --color-raise: #1b353c;
+  --color-line: #26444c;
+  --color-ink: #ecf2ef;
+  --color-soft: #adc1c0;
+  --color-dim: #86a09f;
+  --color-gold: #e2ba66;
+  --color-gold-deep: #4a3a1a;
+  --color-teal: #4cc7b8;
+  --color-teal-deep: #124a48;
+  --color-rose: #f29a8f;
+
+  --animate-rise: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-enter: enter 0.5s cubic-bezier(0.2, 0.9, 0.2, 1) both;
+}
+
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateX(3rem);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 :root {
   color-scheme: dark;
+  /* Eight-pointed star lattice: the motif behind the level badges, tiled. */
+  --lattice: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' fill='none' stroke='%234cc7b8'%3E%3Cpath d='M48 14 58 24h14v14l10 10-10 10v14H58L48 82 38 72H24V58L14 48l10-10V24h14zM48 0v14M48 82v14M0 48h14M82 48h14M0 0l24 24M96 0 72 24M0 96l24-24M96 96 72 72'/%3E%3C/svg%3E");
 }
 
 body {
   margin: 0;
-  background: #090d16;
+  background: var(--color-night);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-tap-highlight-color: transparent;
 }
 
 button:not(:disabled) {
   cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-teal);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--color-teal-deep);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
+}
+
+@utility lattice {
+  position: relative;
+  isolation: isolate;
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+    background: var(--lattice);
+    opacity: 0.055;
+  }
+}
+
+/* Fills exactly the part of the screen the keyboard leaves free. See lib/viewport.ts. */
+@utility app-frame {
+  position: fixed;
+  inset-inline: 0;
+  top: var(--app-top, 0px);
+  height: var(--app-height, 100dvh);
+  overflow: hidden;
+  /* Unlike hidden, clip cannot be scrolled by focus moving toward a closed drawer. */
+  overflow: clip;
+}
+
+@utility field {
+  width: 100%;
+  border: 1px solid var(--color-line);
+  border-radius: 0.625rem;
+  background: var(--color-night);
+  color: var(--color-ink);
+  padding: 0.625rem 0.75rem;
+  /* Below 16px, iOS zooms the page when the field gets focus. */
+  font-size: 1rem;
+  &::placeholder {
+    color: var(--color-dim);
+  }
+  &:focus {
+    outline: 2px solid var(--color-teal);
+    outline-offset: -1px;
+  }
+  /* The native arrow sits against the edge, whatever the padding. The page is always right to left. */
+  &:is(select) {
+    appearance: none;
+    padding-inline-end: 2.25rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23adc1c0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: left 0.75rem center;
+    background-size: 1rem;
+  }
+}
+
+@utility btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  border-radius: 0.625rem;
+  padding: 0.5rem 1rem;
+  font-weight: 700;
+  transition: transform 0.12s, background-color 0.12s;
+  &:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+  &:disabled {
+    opacity: 0.55;
+  }
+}
+
+@utility btn-main {
+  background: var(--color-teal);
+  color: var(--color-night);
+  &:hover:not(:disabled) {
+    background: #6dd6c9;
+  }
+}
+
+@utility btn-quiet {
+  border: 1px solid var(--color-line);
+  color: var(--color-ink);
+  font-weight: 500;
+  &:hover:not(:disabled) {
+    background: var(--color-raise);
+  }
+}
+
+@utility btn-danger {
+  background: #7c2f29;
+  color: #ffe9e6;
+  &:hover:not(:disabled) {
+    background: #934038;
+  }
+}
+
+@utility icon-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: 0.625rem;
+  color: var(--color-soft);
+  &:hover:not(:disabled) {
+    background: var(--color-raise);
+    color: var(--color-ink);
+  }
+  &:disabled {
+    opacity: 0.4;
+  }
+}
+
+dialog::backdrop {
+  background: rgb(5 11 13 / 0.72);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }
