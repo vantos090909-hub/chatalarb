@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { ChatMessage, GlobalAlert, Profile, Room } from './types/chat';
+import type { ChatMessage, GlobalAlert, Profile, Room } from '../chat';
 
 const INITIAL_ROOMS: Room[] = [
   {
@@ -126,6 +126,34 @@ export function App() {
             {roomMessages.length === 0 ? (
               <p className="text-sm text-slate-500">لا توجد رسائل بعد في هذه الغرفة.</p>
             ) : (
-              roomMessages.map((msg) => (<div key={msg.id}>{msg.text ?? ""}</div>))}</div>)}</div></main>);}
+              roomMessages.map((msg) => (
+                <div key={msg.id} className="text-sm break-words">
+                  {msg.content}
+                </div>
+              ))
+            )}
+          </div>
 
-                
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSend();
+            }}
+            className="border-t border-slate-800 p-3 flex items-center gap-2"
+          >
+            <input
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              placeholder="اكتب رسالتك..."
+              className="flex-1 bg-slate-900 border border-slate-700 rounded px-3 py-2 text-sm"
+              aria-label="نص الرسالة"
+            />
+            <button type="submit" className="bg-sky-500 text-white rounded px-4 py-2 text-sm">
+              إرسال
+            </button>
+          </form>
+        </main>
+      </div>
+    </div>
+  );
+}
