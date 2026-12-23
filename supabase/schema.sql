@@ -1,20 +1,5 @@
-create table if not exists profiles (
-  id uuid primary key default gen_random_uuid(),
-  username text not null,
-  role text not null default 'guest', -- guest | member | vip | admin | owner
-  level int not null default 0,
-  points int not null default 0,
-  country text not null default 'سوريا',
-  gender text not null default 'other', -- male | female | other
-  name_color text not null default '#38bdf8',
-  text_color text not null default '#e2e8f0',
-  sound_enabled boolean not null default true,
-  block_private_media boolean not null default false,
-  hide_friends boolean not null default false,
-  bio text not null default '',
-  bio_song_url text,
-  updated_at timestamptz not null default now()
-);
+-- profiles (member accounts) lives in migrations/20261223060000_member_profiles.sql.
+-- Run that first: the tables below reference it.
 
 create table if not exists rooms (
   id uuid primary key default gen_random_uuid(),

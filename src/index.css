@@ -1,0 +1,14 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  background: #090d16;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
