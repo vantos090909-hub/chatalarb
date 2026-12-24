@@ -1,9 +1,9 @@
 import { findRoom, roomLabel } from '../../shared/rooms';
-import { ROLE_LABELS, TITLES } from '../../shared/rules';
+import { AWARDS, ROLE_LABELS, TITLES } from '../../shared/rules';
 import type { Notice } from '../../shared/types';
 import { dateText } from './dates';
 
-export function noticeText({ kind, actor, roomId, text, delta, role, title, until }: Notice): string {
+export function noticeText({ kind, actor, roomId, text, delta, role, title, award, until }: Notice): string {
   const who = actor?.name ?? 'الإدارة';
   const room = findRoom(roomId);
   const place = room ? roomLabel(room) : '';
@@ -28,6 +28,10 @@ export function noticeText({ kind, actor, roomId, text, delta, role, title, unti
       return `منحك المالك لقب ${title ? TITLES[title].label : ''}${end}`;
     case 'titleEnded':
       return `انتهى لقب ${title ? TITLES[title].label : ''}`;
+    case 'award':
+      return `منحك ${who} ${award ? `«${AWARDS[award].label}» ${AWARDS[award].icon}` : 'وساماً'}`;
+    case 'awardEnded':
+      return `أُزيل عنك ${award ? `«${AWARDS[award].label}» ${AWARDS[award].icon}` : 'وسام'}`;
     case 'rent':
       return `استأجرت ${place}${end}`;
     case 'rentEnded':

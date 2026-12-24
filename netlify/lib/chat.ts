@@ -65,6 +65,7 @@ export const toMe = (row: PersonRow): Me => ({
   name: row.name,
   role: row.role,
   title: row.title,
+  awards: row.awards,
   points: row.points,
   dmClosed: row.dm_closed,
   blockMedia: row.block_media,

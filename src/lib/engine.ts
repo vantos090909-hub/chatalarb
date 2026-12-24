@@ -118,6 +118,7 @@ function merge(current: Message[], incoming: Message[]): Message[] {
 const EMPTY_ROOM = { messages: [], people: [], pinned: null, mutedUntil: null, kickedUntil: null, entrances: [], look: null };
 
 const LOOK = ['name', 'role', 'title', 'points', 'country', 'gender', 'avatarId', 'nameColor', 'textColor'] as const;
+const LISTS = ['adminOf', 'awards'] as const;
 
 /** Gives messages already on screen the sender's current name, level, picture and colours. */
 function refreshSenders(messages: Message[], people: Person[]): Message[] {
@@ -127,7 +128,7 @@ function refreshSenders(messages: Message[], people: Person[]): Message[] {
     const sender = current.get(message.sender.id);
     if (!sender) return message;
     const same = LOOK.every((key) => sender[key] === message.sender[key]);
-    if (same && sender.adminOf.join() === message.sender.adminOf.join()) return message;
+    if (same && LISTS.every((key) => sender[key].join() === message.sender[key].join())) return message;
     changed = true;
     return { ...message, sender };
   });
@@ -411,7 +412,7 @@ export class ChatEngine {
     }
     const { latest } = data.notices;
     // Ranks, titles and rentals have their own message at the bottom of the screen.
-    if (latest && latest.id !== before.noticeId && ['mention', 'friend', 'reply', 'grant', 'gift'].includes(latest.kind)) {
+    if (latest && latest.id !== before.noticeId && ['mention', 'friend', 'reply', 'grant', 'gift', 'award'].includes(latest.kind)) {
       const kind = latest.kind === 'mention' ? 'mention' : 'notice';
       fresh.push({ kind, person: latest.actor ?? undefined, roomId: latest.roomId, text: noticeText(latest) });
     }

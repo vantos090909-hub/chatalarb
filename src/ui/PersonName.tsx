@@ -1,8 +1,8 @@
 import { CircleSmall, Crown, Mars, ShieldCheck, Venus } from 'lucide-react';
 import { countryName } from '../../shared/countries';
 import { findRoom } from '../../shared/rooms';
-import { TITLES } from '../../shared/rules';
-import type { Gender, Person } from '../../shared/types';
+import { AWARDS, TITLES } from '../../shared/rules';
+import type { Award, Gender, Person } from '../../shared/types';
 import { FLAGS } from '../chat/flags';
 
 export function Flag({ country }: { country: string | null }) {
@@ -34,6 +34,22 @@ export function PersonName({ person, className = '' }: { person: Person; classNa
       </bdi>
       <GenderSign gender={person.gender} />
       <Flag country={person.country} />
+    </span>
+  );
+}
+
+/** Awards in the order the panel lists them. */
+export const sortAwards = (awards: Award[]) => (Object.keys(AWARDS) as Award[]).filter((id) => awards.includes(id));
+
+/** The first few awards beside a name; the profile lists them all. */
+export function AwardIcons({ person, max = 3 }: { person: Pick<Person, 'awards'>; max?: number }) {
+  const awards = sortAwards(person.awards);
+  if (awards.length === 0) return null;
+  const names = awards.map((id) => AWARDS[id].label).join('، ');
+  return (
+    <span role="img" aria-label={`أوسمة: ${names}`} title={names} className="inline-flex shrink-0 items-center gap-0.5 text-sm leading-none">
+      {awards.slice(0, max).map((id) => <span key={id}>{AWARDS[id].icon}</span>)}
+      {awards.length > max && <span className="text-xs text-soft">+{awards.length - max}</span>}
     </span>
   );
 }

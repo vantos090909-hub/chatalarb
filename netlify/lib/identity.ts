@@ -4,7 +4,7 @@ import { query } from '../../db/index.js';
 import { foldArabic } from '../../shared/rooms.js';
 import { countryName } from '../../shared/countries.js';
 import { NAME_MAX, NEW_MEMBER_POINTS, PLAIN_NAME } from '../../shared/rules.js';
-import type { Gender, Role, Title } from '../../shared/types.js';
+import type { Award, Gender, Role, Title } from '../../shared/types.js';
 import { closeExpired } from './economy.js';
 import { Refusal } from './http.js';
 import { isBanned } from './terms.js';
@@ -17,6 +17,7 @@ export interface PersonRow {
   /** The royal title in force now. */
   title: Title | null;
   title_expires_at: string | Date | null;
+  awards: Award[];
   /** Rooms rented now. */
   adminOf: string[];
   gender: Gender;
@@ -43,7 +44,7 @@ interface AuthUser {
 
 const COLUMNS = sql.raw(
   `id, case when role_expires_at <= now() then 'member' else role end as role, role_expires_at, gender,
-   case when title_expires_at <= now() then null else title end as title, title_expires_at,
+   case when title_expires_at <= now() then null else title end as title, title_expires_at, to_json(awards) as awards,
    (select coalesce(json_agg(r.room_id), '[]') from room_rentals r
      where r.tenant_id = people.id and r.ends_at > now()) as "adminOf",
    name, points, dm_closed, block_media, hide_friends, sound_on, name_color, text_color, country,

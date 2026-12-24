@@ -28,6 +28,8 @@ export const people = pgTable(
     roleExpiresAt: moment('role_expires_at'),
     title: text(),
     titleExpiresAt: moment('title_expires_at'),
+    /** Honours shown beside the name. They carry no privileges. */
+    awards: text().array().notNull().default([]),
     guestTokenHash: text('guest_token_hash').unique(),
     dmClosed: boolean('dm_closed').notNull().default(false),
     blockMedia: boolean('block_media').notNull().default(false),
@@ -239,6 +241,7 @@ export const operations = pgTable(
     balance: integer(),
     role: text(),
     title: text(),
+    award: text(),
     until: moment('until'),
     createdAt: moment('created_at').notNull().defaultNow(),
   },

@@ -10,7 +10,7 @@ export const ONLINE = sql.raw(`interval '45 seconds'`);
 
 /** Everything about a person that others see, as one JSON column. Expects `people p` in the query. */
 export const PERSON = sql`json_build_object(
-  'id', p.id, 'name', p.name, 'role', case when p.role_expires_at <= now() then 'member' else p.role end, 'title', case when p.title_expires_at <= now() then null else p.title end, 'points', p.points, 'online', p.last_seen_at > now() - ${ONLINE},
+  'id', p.id, 'name', p.name, 'role', case when p.role_expires_at <= now() then 'member' else p.role end, 'title', case when p.title_expires_at <= now() then null else p.title end, 'awards', p.awards, 'points', p.points, 'online', p.last_seen_at > now() - ${ONLINE},
   'country', p.country, 'gender', p.gender,
   'adminOf', (select coalesce(json_agg(rr.room_id), '[]') from room_rentals rr where rr.tenant_id = p.id and rr.ends_at > now()),
   'avatarId', p.avatar_media_id, 'nameColor', p.name_color, 'textColor', p.text_color

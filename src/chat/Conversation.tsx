@@ -6,7 +6,7 @@ import { post } from '../lib/api';
 import type { ChatEngine, ChatState } from '../lib/engine';
 import { ConfirmDialog, useAction } from '../ui/Dialog';
 import { LevelStar } from '../ui/LevelStar';
-import { PersonName, RoomBadge, TitleBadge } from '../ui/PersonName';
+import { AwardIcons, PersonName, RoomBadge, TitleBadge } from '../ui/PersonName';
 import { Composer } from './Composer';
 import { GuestMediaDialog } from './GuestMediaDialog';
 import { MessageList } from './MessageList';
@@ -88,7 +88,10 @@ export function Conversation({ engine, state, me, person: opened, onBack, onProf
         <button type="button" onClick={() => onProfile(person)} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-start">
           <LevelStar person={person} online={person.online} className="size-9" />
           <span className="min-w-0">
-            <PersonName person={person} className="font-bold" />
+            <span className="flex min-w-0 items-center gap-1.5">
+              <PersonName person={person} className="font-bold" />
+              <AwardIcons person={person} />
+            </span>
             <span className="flex items-center gap-2 text-xs text-soft">
               <span className="truncate">
                 {ROLE_LABELS[person.role]} · {person.online ? 'متصل الآن' : 'غير متصل'}

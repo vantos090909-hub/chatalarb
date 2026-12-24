@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import {
-  ChevronDown, Coins, Crown, Download, Ellipsis, LogOut, Mail, Newspaper, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Star, Users,
-  VenetianMask,
+  ChevronDown, Coins, Crown, Download, Ellipsis, LogOut, Mail, Newspaper, RefreshCw, Search, ShieldCheck, SlidersHorizontal, Star, UserRound,
+  Users, VenetianMask,
 } from 'lucide-react';
 import type { EntryOption } from '../auth/EntryScreen';
 import { canRunRoom, isStaff } from '../../shared/rules';
@@ -19,12 +19,13 @@ interface Props {
   /** Reports and contact messages nobody has dealt with. */
   waiting: number;
   onView: (view: View) => void;
+  onProfile: () => void;
   onLeave: (next: EntryOption | null) => void;
   onClose: () => void;
 }
 
 /** Everything behind the three-line button. */
-export function MainMenu({ me, roomId, online, waiting, onView, onLeave, onClose }: Props) {
+export function MainMenu({ me, roomId, online, waiting, onView, onProfile, onLeave, onClose }: Props) {
   const installed = useInstalled();
   const [more, setMore] = useState(false);
   const [help, setHelp] = useState(false);
@@ -43,8 +44,16 @@ export function MainMenu({ me, roomId, online, waiting, onView, onLeave, onClose
   );
 
   return (
-    <Popup label="القائمة الرئيسية" onClose={onClose} className="start-1 top-13 max-h-[calc(var(--app-height,100dvh)-4rem)] w-64 sm:top-14">
+    <Popup label="القائمة الرئيسية" onClose={onClose} className="end-1 top-13 max-h-[calc(var(--app-height,100dvh)-4rem)] w-64 sm:top-14">
       <ul>
+        <MenuItem
+          icon={UserRound}
+          label="ملفي الشخصي"
+          onClick={() => {
+            onClose();
+            onProfile();
+          }}
+        />
         {item('online', 'متصل', Users, <span className="text-sm text-teal">{online}</span>)}
         {item('news', 'الأخبار', Newspaper)}
         {item('contact', 'اتصل بنا', Mail)}
@@ -76,7 +85,7 @@ export function MainMenu({ me, roomId, online, waiting, onView, onLeave, onClose
           <MenuItem icon={Download} label="تطبيق الأندرويد والتثبيت" onClick={async () => ((await install()) ? onClose() : setHelp(true))} />
         )}
         <MenuItem icon={RefreshCw} label="تحديث الصفحة" onClick={() => location.reload()} />
-        <MenuItem icon={LogOut} label="تسجيل الخروج" danger onClick={() => onLeave(null)} />
+        <MenuItem icon={LogOut} label="خروج" danger onClick={() => onLeave(null)} />
       </ul>
     </Popup>
   );

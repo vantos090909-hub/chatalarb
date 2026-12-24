@@ -1,4 +1,5 @@
 import type { Config } from '@netlify/functions';
+import { changeAward, readAwards } from '../lib/awards.js';
 import { answerRequest, clearThread, closeThread, deleteMessage, send, sync } from '../lib/chat.js';
 import { announce, closeReport, readNews, readReports, sendReport, withdrawAnnouncement } from '../lib/moderation.js';
 import {
@@ -83,6 +84,8 @@ const ROUTES: Record<string, Handler> = {
   'POST people/:id/points': async (me, req, _url, id) => changePoints(me, id, await readBody(req)),
   'POST people/:id/role': async (me, req, _url, id) => changeRole(me, id, await readBody(req)),
   'POST people/:id/title': async (me, req, _url, id) => changeTitle(me, id, await readBody(req)),
+  'POST people/:id/award': async (me, req, _url, id) => changeAward(me, id, await readBody(req)),
+  'GET awards': (me, _req, url) => readAwards(me, url.searchParams.get('q') ?? ''),
   'GET reports': (me) => readReports(me),
   'POST reports': async (me, req) => sendReport(me, await readBody(req)),
   'POST reports/:id/close': (me, _req, _url, id) => closeReport(me, id),

@@ -11,7 +11,7 @@ import {
   POINTS_STEP_MAX,
   TITLES,
 } from '../../shared/rules.js';
-import type { Operation, OperationKind, Person, Rental, Role, Star, Subscriptions, Title } from '../../shared/types.js';
+import type { Award, Operation, OperationKind, Person, Rental, Role, Star, Subscriptions, Title } from '../../shared/types.js';
 import { json, Refusal, uuid } from './http.js';
 import type { PersonRow } from './identity.js';
 import { PERSON } from './private.js';
@@ -219,11 +219,12 @@ export async function readOperations(me: PersonRow, params: URLSearchParams): Pr
     balance: number | null;
     role: Role | null;
     title: Title | null;
+    award: Award | null;
     until: string | Date | null;
     created_at: string | Date;
   };
   const rows = await query<Row>(sql`
-    select o.id, o.kind, o.room_id, o.delta, o.balance, o.role, o.title, o.until, o.created_at,
+    select o.id, o.kind, o.room_id, o.delta, o.balance, o.role, o.title, o.award, o.until, o.created_at,
       (select person from (select ${PERSON} from people p where p.id = o.actor_id) one) as actor,
       (select person from (select ${PERSON} from people p where p.id = o.target_id) two) as target
     from operations o
@@ -240,6 +241,7 @@ export async function readOperations(me: PersonRow, params: URLSearchParams): Pr
     balance: row.balance,
     role: row.role,
     title: row.title,
+    award: row.award,
     until: row.until && iso(row.until),
     createdAt: iso(row.created_at),
   }));

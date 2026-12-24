@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { findRoom } from '../../shared/rooms';
-import { ROLE_LABELS, TITLES } from '../../shared/rules';
+import { AWARDS, ROLE_LABELS, TITLES } from '../../shared/rules';
 import type { Operation } from '../../shared/types';
 import { errorText, get } from '../lib/api';
 import { dateText, momentText } from '../lib/dates';
 import { ErrorLine } from '../ui/Dialog';
 
 /** What happened, in words. `mine` reads from the member's own side. */
-function describe({ kind, actor, target, roomId, role, title, until }: Operation, myId: string | null): string {
+function describe({ kind, actor, target, roomId, role, title, award, until }: Operation, myId: string | null): string {
   const who = target.id === myId ? '' : ` ${target.name}`;
   const by = actor ? (actor.id === myId ? 'أنت' : actor.name) : '';
   const room = findRoom(roomId)?.name ?? '';
@@ -29,6 +29,10 @@ function describe({ kind, actor, target, roomId, role, title, until }: Operation
       return `لقب${who}: ${title ? TITLES[title].label : ''}${end}`;
     case 'titleEnded':
       return `انتهى لقب ${title ? TITLES[title].label : ''}${who}`;
+    case 'award':
+      return `منح ${award ? `«${AWARDS[award].label}»` : 'وسام'}${who && ` إلى${who}`}${by && ` من ${by}`}`;
+    case 'awardEnded':
+      return `إزالة ${award ? `«${AWARDS[award].label}»` : 'وسام'}${who && ` عن${who}`}${by && ` من ${by}`}`;
     case 'rent':
       return `تأجير ${room}${who && ` إلى${who}`}${end}`;
     case 'rentEnded':

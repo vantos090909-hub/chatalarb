@@ -7,7 +7,7 @@ import { post } from '../lib/api';
 import type { ChatEngine } from '../lib/engine';
 import { Dialog, ErrorLine, useAction } from '../ui/Dialog';
 import { LevelStar } from '../ui/LevelStar';
-import { PersonName } from '../ui/PersonName';
+import { AwardIcons, PersonName } from '../ui/PersonName';
 
 interface Props {
   me: Me;
@@ -43,6 +43,7 @@ export function MemberBar({ me, onRename, onProfile, onLeave }: Props) {
           <span className="text-gold">{me.title ? TITLES[me.title].label : ROLE_LABELS[me.role]}</span>
           <span>المستوى {me.points}</span>
           {!guest && <span className="hidden min-[22rem]:inline">النقاط {me.points}</span>}
+          <AwardIcons person={me} />
         </p>
       </div>
       {guest && (
