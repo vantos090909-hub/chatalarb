@@ -1,10 +1,11 @@
-import type { Config } from '@netlify/functions';
+import type { Config, Context } from '@netlify/functions';
+import { networkOf } from '../lib/bans.js';
 import { failure, json, readBody } from '../lib/http.js';
 import { createGuest } from '../lib/identity.js';
 
-export default async (req: Request) => {
+export default async (req: Request, context: Context) => {
   try {
-    return json(await createGuest(await readBody(req)), 201);
+    return json(await createGuest(await readBody(req), networkOf(context.ip)), 201);
   } catch (error) {
     return failure(error);
   }

@@ -10,4 +10,4 @@ export default async (_req: Request, context: Context) => {
   }
 };
 
-export const config: Config = { path: ['/api/avatar/:id', '/api/backdrop/:id'], method: 'GET' };
+export const config: Config = { path: ['/api/avatar/:id', '/api/backdrop/:id', '/api/icon/:id'], method: 'GET' };

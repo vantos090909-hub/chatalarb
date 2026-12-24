@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
-import { DEFAULT_ROOM_ID, findRoom, roomLabel } from '../../shared/rooms';
-import { ROLE_LABELS, TITLES } from '../../shared/rules';
+import { DEFAULT_ROOM_ID, roomLabel, type Room } from '../../shared/rooms';
+import { isOwner, ROLE_LABELS, TITLES } from '../../shared/rules';
+import { DEFAULT_TONES, type ToneEvent, type Tones } from '../../shared/tones';
 import type {
   ActiveFriend,
   Announcement,
@@ -18,7 +19,10 @@ import type {
 import { ApiError, errorText, get, post } from './api';
 import { upload } from './media';
 import { noticeText } from './notices';
-import { callTone, chime } from './sound';
+import { setDisplay } from './display';
+import { findRoom, setRooms } from './rooms';
+import { setApp } from './site';
+import { ring } from './sound';
 
 const ROOM_KEY = 'chat-room';
 const KEEP = 300;
@@ -32,8 +36,10 @@ const TOASTS = 3;
 /** News shown briefly at the top of the screen. */
 export interface Toast {
   id: number;
-  kind: 'friend' | 'story' | 'request' | 'message' | 'talk' | 'mention' | 'notice';
+  kind: 'friend' | 'story' | 'request' | 'message' | 'talk' | 'mention' | 'comment' | 'notice';
   text: string;
+  /** The sound it makes. */
+  event: ToneEvent;
   person?: Person;
   /** Where a mention was made. */
   roomId?: string | null;
@@ -45,14 +51,17 @@ export interface Entrance {
   person: Person;
 }
 const ENTRANCES = 2;
+/** When several things arrive at once, the first of these is heard. */
+const LOUDEST: ToneEvent[] = ['mention', 'news', 'message', 'friend', 'notice'];
 
 /** What the previous answer contained; news is whatever the next one adds. */
 interface Seen {
-  friends: Map<string, string | null>;
+  friends: Set<string>;
   requests: number;
   unread: Map<string, number>;
-  announcementId: string | null;
+  newsId: string | null;
   noticeId: string | null;
+  friendNoticeId: string | null;
 }
 
 /** Text the server refused, on its way back to the writing box it came from. */
@@ -63,6 +72,18 @@ export interface Returned {
   error: string;
 }
 
+/** What the automatic system says in the conversation where it stopped something. There is one at a time, so it never repeats. */
+export interface SystemNote {
+  peerId: string | null;
+  roomId: string | null;
+  text: string;
+}
+/** Refusals that come from the rules of the chat rather than from a fault. */
+const RULES = new Set([
+  'guest_denied', 'guest_receive', 'feature_off', 'write_off', 'private_off', 'media_off', 'links_off', 'room_locked', 'room_media_level',
+  'bot_link', 'bot_repeat', 'bot_muted', 'media_disabled',
+]);
+
 export interface Outgoing {
   message: Message;
   file?: Blob;
@@ -71,7 +92,11 @@ export interface Outgoing {
 }
 
 export interface ChatState {
-  phase: 'loading' | 'ready' | 'failed';
+  phase: 'loading' | 'ready' | 'failed' | 'banned';
+  /** When a ban ends; null is never. */
+  bannedUntil: string | null;
+  rooms: Room[];
+  tones: Tones;
   connected: boolean;
   me: Me | null;
   roomId: string;
@@ -85,8 +110,13 @@ export interface ChatState {
   thread: OpenThread | null;
   friendRequests: number;
   notices: number;
+  /** Accepted friendships and talks, and friends' stories, not seen yet. */
+  friendNotices: number;
   activeFriends: ActiveFriend[];
-  announcement: Announcement | null;
+  /** Public notices not read yet. */
+  news: number;
+  /** The newest unread one: shown as a strip, and it tells an open list to load again. */
+  latestNews: Announcement | null;
   openReports: number;
   openContacts: number;
   toasts: Toast[];
@@ -97,9 +127,13 @@ export interface ChatState {
   kickedUntil: string | null;
   entrances: Entrance[];
   look: Look | null;
+  voice: { people: number; speakers: number };
+  /** The open room asks for its password. */
+  passwordNeeded: boolean;
   outgoing: Outgoing[];
   returned: Returned | null;
   notice: string | null;
+  system: SystemNote | null;
 }
 
 const byTime = (a: Message, b: Message) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
@@ -115,9 +149,9 @@ function merge(current: Message[], incoming: Message[]): Message[] {
 }
 
 /** What a room shows before it loads, or while it is closed to this person. */
-const EMPTY_ROOM = { messages: [], people: [], pinned: null, mutedUntil: null, kickedUntil: null, entrances: [], look: null };
+const EMPTY_ROOM = { messages: [], people: [], pinned: null, mutedUntil: null, kickedUntil: null, entrances: [], look: null, voice: { people: 0, speakers: 0 }, passwordNeeded: false };
 
-const LOOK = ['name', 'role', 'title', 'points', 'country', 'gender', 'avatarId', 'nameColor', 'textColor'] as const;
+const LOOK = ['name', 'role', 'title', 'points', 'country', 'gender', 'avatarId', 'frame', 'nameColor', 'textColor'] as const;
 const LISTS = ['adminOf', 'awards'] as const;
 
 /** Gives messages already on screen the sender's current name, level, picture and colours. */
@@ -139,6 +173,9 @@ function refreshSenders(messages: Message[], people: Person[]): Message[] {
 export class ChatEngine {
   private state: ChatState = {
     phase: 'loading',
+    bannedUntil: null,
+    rooms: [],
+    tones: DEFAULT_TONES,
     connected: true,
     me: null,
     roomId: sessionStorage.getItem(ROOM_KEY) ?? DEFAULT_ROOM_ID,
@@ -151,8 +188,10 @@ export class ChatEngine {
     thread: null,
     friendRequests: 0,
     notices: 0,
+    friendNotices: 0,
     activeFriends: [],
-    announcement: null,
+    news: 0,
+    latestNews: null,
     openReports: 0,
     openContacts: 0,
     toasts: [],
@@ -162,15 +201,19 @@ export class ChatEngine {
     kickedUntil: null,
     entrances: [],
     look: null,
+    voice: { people: 0, speakers: 0 },
+    passwordNeeded: false,
     outgoing: [],
     returned: null,
     notice: null,
+    system: null,
   };
   private listeners = new Set<() => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
   private busy = false;
   private askAgain = false;
+  private siteVersion = '';
   private roomCursor: string | null = null;
   private peerCursor: string | null = null;
   /** Rises whenever a conversation starts over, so an answer already on its way is not mixed into it. */
@@ -208,6 +251,15 @@ export class ChatEngine {
     };
   };
 
+  /** Stops asking and takes this person off the lists at once. Nothing here may keep someone from leaving, so it never fails. */
+  leave = async () => {
+    this.running = false;
+    clearTimeout(this.timer);
+    // An answer still on its way would put them back in the room.
+    for (let waited = 0; this.busy && waited < 2000; waited += 50) await new Promise((done) => setTimeout(done, 50));
+    await Promise.race([post('leave', {}).catch(() => undefined), new Promise((done) => setTimeout(done, 2000))]);
+  };
+
   private wake = () => {
     if (!document.hidden) this.poke();
   };
@@ -239,10 +291,12 @@ export class ChatEngine {
     const roomSince = this.roomCursor;
     const peerSince = this.peerCursor;
     const epoch = this.epoch;
-    const params = new URLSearchParams({ room: roomId });
+    const params = new URLSearchParams({ room: roomId, site: this.siteVersion });
     if (roomSince) params.set('since', roomSince);
     if (peerId) params.set('peer', peerId);
     if (peerId && peerSince) params.set('peerSince', peerSince);
+    // An open conversation behind another app or a dark screen has not been read.
+    if (document.hidden) params.set('away', '1');
 
     try {
       const data = await get<SyncResponse>(`sync?${params}`);
@@ -269,7 +323,16 @@ export class ChatEngine {
   ) {
     const recent = Date.now() - this.lastSyncAt < STALE_MS;
     this.lastSyncAt = Date.now();
-    const patch: Partial<ChatState> = {
+    const patch: Partial<ChatState> = {};
+    if (data.site) {
+      this.siteVersion = data.site.version;
+      setRooms(data.site.rooms);
+      patch.rooms = data.site.rooms;
+      patch.tones = data.site.tones;
+      setDisplay(data.site.display);
+      setApp(data.site.app);
+    }
+    Object.assign(patch, {
       stars: data.stars,
       phase: 'ready',
       connected: true,
@@ -279,11 +342,13 @@ export class ChatEngine {
       friendRequests: data.friendRequests,
       notices: data.notices.unread,
       activeFriends: data.activeFriends,
-      announcement: data.announcement,
+      friendNotices: data.friendNotices.unread,
+      news: data.news.unread,
+      latestNews: data.news.latest,
       openReports: data.openReports,
       openContacts: data.openContacts,
       toasts: this.news(data),
-    };
+    } satisfies Partial<ChatState>);
     const standing = this.standingNotice(data.me);
     if (standing) patch.notice = standing;
     const arrived = new Set<string>();
@@ -292,8 +357,10 @@ export class ChatEngine {
     if (current && asked.roomId === this.state.roomId) {
       if (data.room) {
         const known = this.state.messages.length;
+        const { clearedAt } = data.room;
+        const held = asked.roomSince ? this.state.messages.filter((m) => !clearedAt || m.createdAt > clearedAt) : [];
         patch.messages = refreshSenders(
-          merge(asked.roomSince ? this.state.messages : [], data.room.messages),
+          merge(held, data.room.messages),
           data.room.people
         );
         patch.people = data.room.people;
@@ -302,6 +369,8 @@ export class ChatEngine {
         patch.look = data.room.look;
         patch.mutedUntil = data.room.mutedUntil;
         patch.kickedUntil = null;
+        patch.passwordNeeded = false;
+        patch.voice = data.room.voice;
         patch.entrances = this.entrances(asked.roomId, data.room.people, data.me.id, recent);
         this.roomCursor = data.now;
         data.room.messages.forEach((message) => arrived.add(message.id));
@@ -309,9 +378,12 @@ export class ChatEngine {
       } else if (data.kickedUntil) {
         Object.assign(patch, { ...EMPTY_ROOM, roomReady: true, kickedUntil: data.kickedUntil });
         this.roomCursor = null;
+      } else if (data.passwordNeeded) {
+        Object.assign(patch, { ...EMPTY_ROOM, roomReady: true, passwordNeeded: true });
+        this.roomCursor = null;
       } else {
-        // The room closed to this visitor, for example after losing the VIP rank.
-        patch.notice = errorText(new ApiError('vip_only'));
+        // The room closed to this visitor: the owner deleted it, or they lost the VIP rank.
+        patch.notice = errorText(new ApiError(findRoom(asked.roomId) ? 'vip_only' : 'room_gone'));
         queueMicrotask(() => this.openRoom(DEFAULT_ROOM_ID));
       }
     }
@@ -321,7 +393,7 @@ export class ChatEngine {
       const kept = messages.filter((m) => !clearedAt || m.createdAt > clearedAt);
       if (document.hidden && data.me.soundOn && this.state.thread) {
         const known = new Set(this.state.thread.messages.map((message) => message.id));
-        if (data.thread.messages.some((m) => !m.deleted && m.sender.id !== data.me.id && !known.has(m.id))) chime();
+        if (data.thread.messages.some((m) => !m.deleted && m.sender.id !== data.me.id && !known.has(m.id))) ring(this.state.tones.message);
       }
       patch.thread = { ...data.thread, messages: refreshSenders(kept, [data.thread.person, data.me]) };
       this.peerCursor = data.now;
@@ -344,24 +416,25 @@ export class ChatEngine {
     const last = this.state.me;
     if (!last) return null;
     const gained = findRoom(next.adminOf.find((id) => !last.adminOf.includes(id)));
-    if (gained) return `أصبحت أدمن ${roomLabel(gained)}`;
+    if (gained) return `أصبحت مستأجر ${roomLabel(gained)}`;
     const lost = findRoom(last.adminOf.find((id) => !next.adminOf.includes(id)));
     if (lost) return `انتهى تأجيرك لـ${roomLabel(lost)}`;
     if (next.title !== last.title) {
-      return next.title ? `منحك المالك لقب ${TITLES[next.title].label}` : `انتهى لقب ${TITLES[last.title!].label}`;
+      return next.title ? `مُنحت لقب ${TITLES[next.title].label}` : `انتهى لقب ${TITLES[last.title!].label}`;
     }
     if (last.role === next.role) return null;
+    if (last.role === 'guest') return `رتبتك الآن: ${ROLE_LABELS[next.role]}`;
     return next.role === 'member' ? `انتهت رتبة ${ROLE_LABELS[last.role]}، وأنت الآن عضو` : `رتبتك الآن: ${ROLE_LABELS[next.role]}`;
   }
 
-  /** Notes who is in the room and announces the owner, VIPs and royal titles that were not there a moment ago. */
+  /** Notes who is in the room and announces the owner, VIPs, royal titles and frame holders that were not there a moment ago. */
   private entrances(roomId: string, people: Person[], myId: string, recent: boolean): Entrance[] {
     const before = this.present;
     this.present = { roomId, ids: new Set(people.map((person) => person.id)) };
     if (!recent || before?.roomId !== roomId) return this.state.entrances;
     const added: Entrance[] = [];
     for (const person of people) {
-      if (person.id === myId || before.ids.has(person.id) || (person.role !== 'owner' && person.role !== 'vip' && !person.title)) continue;
+      if (person.id === myId || before.ids.has(person.id) || (!isOwner(person.role) && person.role !== 'vip' && !person.title && !person.frame)) continue;
       const key = `${roomId}:${person.id}`;
       if (Date.now() - (this.announcedAt.get(key) ?? 0) < FRIEND_QUIET_MS) continue;
       this.announcedAt.set(key, Date.now());
@@ -378,49 +451,52 @@ export class ChatEngine {
   private news(data: SyncResponse): Toast[] {
     const before = this.seen;
     this.seen = {
-      friends: new Map(data.activeFriends.map(({ person, storyAt }) => [person.id, storyAt])),
+      friends: new Set(data.activeFriends.map(({ person }) => person.id)),
       requests: data.friendRequests,
       unread: new Map(data.threads.map((thread) => [thread.person.id, thread.unread])),
-      announcementId: data.announcement?.id ?? null,
-      noticeId: data.notices.latest?.id ?? this.seen?.noticeId ?? null,
+      newsId: data.news.latest?.id ?? before?.newsId ?? null,
+      noticeId: data.notices.latest?.id ?? before?.noticeId ?? null,
+      friendNoticeId: data.friendNotices.latest?.id ?? before?.friendNoticeId ?? null,
     };
     // The first answer describes how things already were.
     if (!before) return this.state.toasts;
 
     const fresh: Omit<Toast, 'id'>[] = [];
-    for (const { person, roomId, storyAt } of data.activeFriends) {
-      const last = before.friends.get(person.id);
-      if (last === undefined) {
+    for (const { person, roomId } of data.activeFriends) {
+      if (!before.friends.has(person.id)) {
         const quiet = Date.now() - (this.announcedAt.get(person.id) ?? 0);
         if (quiet < FRIEND_QUIET_MS) continue;
         this.announcedAt.set(person.id, Date.now());
         const room = findRoom(roomId);
-        fresh.push({ kind: 'friend', person, text: `${person.name} متصل الآن${room ? ` في ${roomLabel(room)}` : ''}` });
-      } else if (storyAt && (!last || storyAt > last)) {
-        fresh.push({ kind: 'story', person, text: `${person.name} نشر ستوري جديداً` });
+        fresh.push({ kind: 'friend', event: 'friend', person, text: `${person.name} متصل الآن${room ? ` في ${roomLabel(room)}` : ''}` });
       }
     }
-    if (data.friendRequests > before.requests) fresh.push({ kind: 'request', text: 'وصلك طلب صداقة جديد' });
+    if (data.friendRequests > before.requests) fresh.push({ kind: 'request', event: 'friend', text: 'وصلك طلب صداقة جديد' });
     for (const { person, unread, request } of data.threads) {
       if (unread > (before.unread.get(person.id) ?? 0) && person.id !== this.state.peerId) {
         fresh.push(
           request
-            ? { kind: 'talk', person, text: `${person.name} يطلب التحدث معك` }
-            : { kind: 'message', person, text: `رسالة خاصة من ${person.name}` }
+            ? { kind: 'talk', event: 'friend', person, text: `${person.name} يريد التحدث معك` }
+            : { kind: 'message', event: 'message', person, text: `رسالة خاصة من ${person.name}` }
         );
       }
     }
-    const { latest } = data.notices;
-    // Ranks, titles and rentals have their own message at the bottom of the screen.
-    if (latest && latest.id !== before.noticeId && ['mention', 'friend', 'reply', 'grant', 'gift', 'award'].includes(latest.kind)) {
-      const kind = latest.kind === 'mention' ? 'mention' : 'notice';
-      fresh.push({ kind, person: latest.actor ?? undefined, roomId: latest.roomId, text: noticeText(latest) });
+    for (const [latest, last] of [
+      [data.notices.latest, before.noticeId],
+      [data.friendNotices.latest, before.friendNoticeId],
+    ] as const) {
+      // Ranks, titles and rentals have their own message at the bottom of the screen.
+      if (!latest || latest.id === last || ['rank', 'rankEnded', 'title', 'titleEnded', 'rent', 'rentEnded'].includes(latest.kind)) continue;
+      const event = latest.kind === 'mention' ? 'mention' : latest.kind === 'friend' || latest.kind === 'talk' || latest.kind === 'story' ? 'friend' : 'notice';
+      const kind = latest.kind === 'mention' || latest.kind === 'comment' || latest.kind === 'story' ? latest.kind : 'notice';
+      fresh.push({ kind, event, person: latest.actor ?? undefined, roomId: latest.roomId, text: noticeText(latest) });
     }
-    const announced = data.announcement !== null && data.announcement.id !== before.announcementId;
-    if ((fresh.length > 0 || announced) && data.me.soundOn) {
-      if (fresh.some(({ kind }) => kind === 'mention')) callTone();
-      else chime();
-    }
+    const { latest: news } = data.news;
+    // The strip under the header shows its text.
+    const announced = news !== null && news.id !== before.newsId;
+
+    const loudest = LOUDEST.find((event) => (event === 'news' && announced) || fresh.some((toast) => toast.event === event));
+    if (loudest && data.me.soundOn) ring(this.state.tones[loudest]);
     if (fresh.length === 0) return this.state.toasts;
 
     const added = fresh.map((toast) => ({ ...toast, id: ++this.toastId }));
@@ -445,6 +521,12 @@ export class ChatEngine {
       this.onSessionLost(code);
       return;
     }
+    if (code === 'banned') {
+      // Keeps asking, so the chat opens by itself when the ban ends.
+      this.lastActivityAt = 0;
+      this.set({ phase: 'banned', bannedUntil: (error as ApiError).until });
+      return;
+    }
     if (code !== 'offline') console.error('Chat sync failed', error);
     this.set(this.state.phase === 'ready' ? { connected: false } : { phase: 'failed' });
   }
@@ -460,7 +542,7 @@ export class ChatEngine {
     this.epoch++;
     this.roomCursor = null;
     this.present = null;
-    this.set({ roomId, roomReady: false, ...EMPTY_ROOM });
+    this.set({ roomId, roomReady: false, system: null, ...EMPTY_ROOM });
     this.poke();
   };
 
@@ -504,7 +586,16 @@ export class ChatEngine {
 
   notify = (notice: string | null) => this.set({ notice });
 
-  send = (peerId: string | null, content: { text: string } | { file: Blob; kind: Exclude<MessageKind, 'text'> }) => {
+  /** Shows what the automatic system has to say in one conversation, in place of what it said before. */
+  tell = (peerId: string | null, text: string) => {
+    const roomId = peerId ? null : this.state.roomId;
+    const { system } = this.state;
+    if (system?.text === text && system.peerId === peerId && system.roomId === roomId) return;
+    this.set({ system: { peerId, roomId, text } });
+  };
+  hideSystem = () => this.set({ system: null });
+
+  send = (peerId: string | null, content: { text: string } | { file: Blob; kind: Exclude<MessageKind, 'text'>; once?: boolean }) => {
     const { me, roomId } = this.state;
     if (!me) return;
     const file = 'file' in content ? content.file : undefined;
@@ -522,6 +613,8 @@ export class ChatEngine {
         mediaId: null,
         createdAt: new Date().toISOString(),
         deleted: false,
+        viewOnce: 'file' in content && content.once === true,
+        opened: false,
       },
     };
     this.set({ outgoing: [...this.state.outgoing, item] });
@@ -536,7 +629,7 @@ export class ChatEngine {
     const item = this.state.outgoing.find((entry) => entry.message.id === id);
     if (!item) return;
     this.patchOutgoing(id, (entry) => ({ ...entry, error: null }));
-    const { roomId, recipientId, kind, body } = item.message;
+    const { roomId, recipientId, kind, body, viewOnce } = item.message;
     try {
       let { mediaId } = item.message;
       if (item.file && !mediaId) {
@@ -546,9 +639,17 @@ export class ChatEngine {
         this.patchOutgoing(id, (entry) => ({ ...entry, message: { ...entry.message, mediaId } }));
       }
       const target = roomId ? { roomId } : { to: recipientId };
-      await post('messages', { id, kind, ...target, ...(kind === 'text' ? { text: body } : { mediaId }) });
+      await post('messages', { id, kind, ...target, ...(kind === 'text' ? { text: body } : { mediaId, viewOnce }) });
+      if (this.state.system) this.hideSystem();
       this.poke();
     } catch (error) {
+      if (error instanceof ApiError && RULES.has(error.code)) {
+        this.discard(id);
+        if (kind === 'text') this.set({ returned: { key: ++this.toastId, peerId: recipientId, text: body, error: '' } });
+        this.tell(recipientId, errorText(error));
+        this.poke();
+        return;
+      }
       if (error instanceof ApiError && error.code === 'banned_text') {
         this.discard(id);
         this.set({ returned: { key: ++this.toastId, peerId: recipientId, text: body, error: errorText(error) } });

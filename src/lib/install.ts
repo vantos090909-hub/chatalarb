@@ -44,6 +44,14 @@ export async function install(): Promise<boolean> {
 export function registerServiceWorker() {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return;
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((error) => console.error('Service worker registration failed', error));
+    navigator.serviceWorker
+      .register('/sw.js', { updateViaCache: 'none' })
+      .then((registration) => {
+        // An installed chat may stay open for days, so it looks for a newer version whenever it comes back to the screen.
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') registration.update().catch(() => {});
+        });
+      })
+      .catch((error) => console.error('Service worker registration failed', error));
   });
 }

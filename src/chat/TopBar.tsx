@@ -1,116 +1,101 @@
 import { useState } from 'react';
-import { Bell, LogOut, Menu, MessageCircle, MessageCircleQuestion, Settings, UserPlus, UsersRound } from 'lucide-react';
+import { AudioLines, Bell, Menu, MessageCircle } from 'lucide-react';
 import type { EntryOption } from '../auth/EntryScreen';
 import type { Room } from '../../shared/rooms';
-import { canHaveFriends } from '../../shared/rules';
 import type { Me } from '../../shared/types';
 import type { ChatState } from '../lib/engine';
+import { useApp } from '../lib/site';
 import { Badge } from '../ui/Badge';
 import { MainMenu } from './MainMenu';
-import { MemberBar } from './MemberBar';
-import { RoomIcon } from './RoomIcon';
 import type { View } from './views';
 
 interface Props {
   state: ChatState;
   me: Me;
   room: Room;
-  online: number;
+  /** Private messages not read yet. */
   unread: number;
+  /** Notices of every kind, and requests waiting for an answer. */
+  notices: number;
+  /** null where the live voice is switched off. */
+  voiceOpen: boolean | null;
+  onVoice: () => void;
   onView: (view: View) => void;
-  onRename: () => void;
   onProfile: () => void;
-  onSettings: () => void;
   onLeave: (next: EntryOption | null) => void;
 }
 
-export function TopBar({ state, me, room, online, unread, onView, onRename, onProfile, onSettings, onLeave }: Props) {
+/**
+ * The menu alone on the right; on the left a second bar with the messages, notices and the live voice.
+ * The labels follow the room there is: large text on a narrow phone shortens them, then leaves the icons alone.
+ */
+export function TopBar({ state, me, room, unread, notices, voiceOpen, onVoice, onView, onProfile, onLeave }: Props) {
+  const { name } = useApp();
   const [menu, setMenu] = useState(false);
-  const friends = canHaveFriends(me);
-  const talks = state.threads.filter((thread) => thread.request).length;
-  const actions: { view: View; label: string; icon: typeof Bell; count: number }[] = [
-    { view: 'private', label: 'الرسائل الخاصة', icon: MessageCircle, count: unread },
-    { view: 'notices', label: 'الإشعارات', icon: Bell, count: state.notices },
-    { view: 'requests', label: 'طلبات التحدث', icon: MessageCircleQuestion, count: talks },
-    ...(friends
-      ? [{ view: 'friendRequests' as const, label: 'طلبات الصداقة', icon: UserPlus, count: state.friendRequests }]
-      : []),
-  ];
-  const member = <MemberBar me={me} onRename={onRename} onProfile={onProfile} onLeave={onLeave} />;
-  const title = (
-    <>
-      <RoomIcon roomId={room.id} />
-      <span className="truncate">{room.name}</span>
-    </>
+  const tab = 'flex h-10 min-w-10 shrink-0 flex-col items-center justify-center rounded-xl px-1 text-tiny leading-tight whitespace-nowrap focus-visible:-outline-offset-2 @min-[20rem]:min-w-14 @min-[20rem]:px-1.5 sm:min-w-20 sm:text-xs';
+  const second = `${tab} bg-raise/60 hover:bg-raise`;
+  const words = 'hidden @min-[16rem]:inline';
+  const counted = (view: View, label: string, title: string, Icon: typeof Bell, count: number) => (
+    <button
+      type="button"
+      title={title}
+      onClick={() => onView(view)}
+      aria-label={count ? `${title}، ${count} جديد` : title}
+      className={`${second} ${count ? 'text-gold' : 'text-soft'}`}
+    >
+      <span className="relative">
+        <Icon aria-hidden="true" className="size-5.5" />
+        {count > 0 && <span className="absolute -top-1 start-3 leading-none"><Badge urgent count={count} /></span>}
+      </span>
+      <span className={words}>{label}</span>
+    </button>
   );
-  const small = 'icon-btn !size-9 sm:!size-11';
+  const { people, speakers } = state.voice;
 
   return (
     <header className="relative shrink-0 border-b border-line bg-deep">
-      <div className="flex h-13 items-center gap-0.5 px-1 sm:h-14 sm:gap-2 sm:px-3">
-        <p className={`hidden shrink-0 whitespace-nowrap ps-1 font-kufi text-[1.35rem] leading-none text-gold sm:text-2xl ${friends ? 'min-[25rem]:block' : 'min-[22rem]:block'}`}>شات العرب</p>
-        <div className="hidden min-w-0 items-center gap-3 lg:flex">
-          <span aria-hidden="true" className="h-6 w-px shrink-0 bg-line" />
-          <h1 className="flex min-w-0 items-center gap-2 text-lg font-bold">{title}</h1>
-          {!state.kickedUntil && <span className="whitespace-nowrap text-sm text-soft">{state.people.length} في الغرفة</span>}
-        </div>
-        <div className="ms-auto hidden lg:block">{member}</div>
-        {friends && (
+      <h1 className="sr-only">{room.name}</h1>
+      <div className="@container">
+        <div className="flex h-14 items-center gap-2.5 px-2 sm:gap-4 sm:px-4">
           <button
             type="button"
-            title="الأصدقاء"
-            onClick={() => onView('friends')}
-            className="relative ms-auto flex h-10 shrink-0 flex-col items-center justify-center rounded-lg border border-gold/50 bg-gold-deep/50 px-1 text-[0.65rem] font-bold leading-none text-gold hover:bg-gold-deep sm:flex-row sm:gap-1.5 sm:px-3 sm:text-sm lg:ms-0"
+            title="القائمة"
+            onClick={() => setMenu(true)}
+            aria-expanded={menu}
+            aria-label={state.news ? `القائمة، ${state.news} جديد` : 'القائمة'}
+            className={`${tab} border border-gold/60 bg-gold-deep font-bold text-gold hover:border-gold`}
           >
-            <UsersRound aria-hidden="true" className="size-5" />
-            الأصدقاء
-            {state.activeFriends.length > 0 && (
-              <span className="absolute -end-0.5 -top-0.5 size-2.5 rounded-full border-2 border-deep bg-[#6fdc8c]"><span className="sr-only">لك أصدقاء متصلون</span></span>
-            )}
+            <span className="relative">
+              <Menu aria-hidden="true" strokeWidth={2.5} className="size-5.5" />
+              {state.news > 0 && <span className="absolute -top-1 start-3 leading-none"><Badge urgent count={state.news} /></span>}
+            </span>
+            <span className={words}>القائمة</span>
           </button>
-        )}
-        <div role="group" aria-label="الرسائل والطلبات" className={`flex items-center lg:ms-0 ${friends ? '' : 'ms-auto'}`}>
-          {actions.map(({ view, label, icon: Icon, count }) => (
-            <button
-              key={view}
-              type="button"
-              title={label}
-              onClick={() => onView(view)}
-              aria-label={count ? `${label}، ${count} جديد` : label}
-              className={`${small} relative`}
-            >
-              <Icon className={`size-5.5 ${count ? 'text-gold' : ''}`} />
-              {count > 0 && <span className="absolute -top-1 start-0 leading-none"><Badge count={count} /></span>}
-            </button>
-          ))}
+          <p className="hidden min-w-0 flex-1 truncate text-center font-kufi text-2xl leading-normal text-gold md:block">{name}</p>
+          <div role="group" aria-label="الرسائل والإشعارات والبث" className="ms-auto flex shrink-0 items-center gap-1.5 @min-[20rem]:gap-2.5 sm:gap-4">
+            {counted('private', 'الرسائل', 'الرسائل الخاصة', MessageCircle, unread)}
+            {counted('notices', 'الإشعارات', 'الإشعارات', Bell, notices)}
+            {voiceOpen !== null && (
+              <button
+                type="button"
+                aria-pressed={voiceOpen}
+                onClick={onVoice}
+                aria-label={people ? `بث صوت مباشر، فيه ${people}` : 'بث صوت مباشر'}
+                className={`${second} ${voiceOpen || speakers > 0 ? 'text-teal' : 'text-soft'}`}
+              >
+                <span className="relative">
+                  <AudioLines aria-hidden="true" className="size-5.5" />
+                  {people > 0 && <span className="absolute -top-1 start-3 min-w-5 rounded-full bg-teal px-1.5 text-center text-xs font-bold leading-5 text-night">{people}</span>}
+                </span>
+                <span className={words}>بث<span className="hidden @min-[20rem]:inline"> صوت مباشر</span></span>
+              </button>
+            )}
+          </div>
         </div>
-        <span aria-hidden="true" className="h-6 w-px shrink-0 bg-line" />
-        <button type="button" title="الإعدادات" onClick={onSettings} aria-label="الإعدادات والخصوصية" className={small}>
-          <Settings className="size-5.5" />
-        </button>
-        <button type="button" title="خروج" onClick={() => onLeave(null)} aria-label="خروج" className={small}>
-          <LogOut className="size-5.5 -scale-x-100" />
-        </button>
-        <button type="button" title="القائمة" onClick={() => setMenu(true)} aria-expanded={menu} aria-label="القائمة" className={small}>
-          <Menu className="size-6" />
-        </button>
-        {menu && (
-          <MainMenu
-            me={me}
-            roomId={room.id}
-            online={online}
-            waiting={state.openReports + state.openContacts}
-            onView={onView}
-            onProfile={onProfile}
-            onLeave={onLeave}
-            onClose={() => setMenu(false)}
-          />
-        )}
       </div>
-      <div className="flex items-center gap-2 border-t border-line px-2 py-1 lg:hidden short:hidden">
-        <div className="min-w-0">{member}</div>
-        <h1 className="ms-auto flex min-w-0 items-center gap-1.5 text-sm font-bold">{title}</h1>
-      </div>
+      {menu && (
+        <MainMenu me={me} roomId={room.id} waiting={state.openReports + state.openContacts} news={state.news} onView={onView} onProfile={onProfile} onLeave={onLeave} onClose={() => setMenu(false)} />
+      )}
     </header>
   );
 }

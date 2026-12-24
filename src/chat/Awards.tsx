@@ -5,6 +5,7 @@ import type { Award, Me, Person } from '../../shared/types';
 import { errorText, get, post } from '../lib/api';
 import type { ChatEngine } from '../lib/engine';
 import { ErrorLine, useAction } from '../ui/Dialog';
+import { presenceText } from './Directory';
 import { EmptyNote, PersonRow } from './PersonRow';
 
 interface PickerProps {
@@ -95,7 +96,7 @@ export function AwardsPanel({ engine, me, paused }: PanelProps) {
           const open = opened === person.id;
           return (
             <Fragment key={person.id}>
-              <PersonRow person={person} detail={`${ROLE_LABELS[person.role]}${person.online ? ' · متصل الآن' : ''}`} expanded={open} onOpen={() => setOpened(open ? null : person.id)}>
+              <PersonRow person={person} detail={`${ROLE_LABELS[person.role]}${person.online ? ` · ${presenceText(person)}` : ''}`} expanded={open} onOpen={() => setOpened(open ? null : person.id)}>
                 <ChevronDown aria-hidden="true" className={`me-2 size-4 shrink-0 text-dim transition-transform ${open ? 'rotate-180' : ''}`} />
               </PersonRow>
               {open && (
@@ -109,7 +110,7 @@ export function AwardsPanel({ engine, me, paused }: PanelProps) {
                       }}
                     />
                   ) : (
-                    <p className="text-sm text-soft">أوسمة المالك والإداريين يغيّرها المالك وحده.</p>
+                    <p className="text-sm text-soft">لا تغيّر أوسمة من هم في رتبتك أو أعلى منها.</p>
                   )}
                 </li>
               )}

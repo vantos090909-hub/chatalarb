@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { EntryScreen, LoadFailedScreen, LoadingScreen, NewPasswordScreen, type EntryOption } from './auth/EntryScreen';
+import { BannedScreen, EntryScreen, FreshScreen, LoadFailedScreen, LoadingScreen, NewPasswordScreen, type EntryOption } from './auth/EntryScreen';
 import { messageForCode } from './auth/messages';
 import { useSession } from './auth/useSession';
 import { ChatScreen } from './chat/ChatScreen';
 import { actAs, enterAsGuest } from './lib/api';
+import { FRESH_SECONDS, waitsToEnter } from '../shared/rules';
+import { display } from './lib/display';
 import { ChatEngine, useChatState } from './lib/engine';
 import { authRedirect } from './lib/supabase';
 
@@ -78,7 +80,24 @@ function Chat({ guestToken, onLeave, onSessionLost }: ChatProps) {
     return engine.start();
   }, [engine, guestToken]);
 
+  const leave = useCallback(
+    async (next: EntryOption | null) => {
+      await engine.leave();
+      onLeave(next);
+    },
+    [engine, onLeave]
+  );
+
+  // Decided once, when the chat first answers, so nobody is stopped again in the middle of a visit.
+  const [freshEnd, setFreshEnd] = useState<number | null>(null);
+  const enter = useCallback(() => setFreshEnd(0), []);
+  const waits = state.me !== null && display().features.fresh && waitsToEnter(state.me);
+  if (state.me && freshEnd === null) setFreshEnd(waits ? Date.now() + FRESH_SECONDS * 1000 : 0);
+  const waiting = waits && freshEnd;
+
   if (state.phase === 'failed') return <LoadFailedScreen onRetry={engine.retry} onSignOut={() => onLeave(null)} />;
+  if (state.phase === 'banned') return <BannedScreen until={state.bannedUntil} onSignOut={() => onLeave(null)} />;
   if (!state.me) return <LoadingScreen />;
-  return <ChatScreen engine={engine} state={state} me={state.me} onLeave={onLeave} />;
+  if (waiting) return <FreshScreen endsAt={freshEnd} onEnter={enter} onSignOut={() => void leave(null)} />;
+  return <ChatScreen engine={engine} state={state} me={state.me} onLeave={leave} />;
 }

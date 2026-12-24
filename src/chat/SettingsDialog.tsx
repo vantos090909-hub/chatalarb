@@ -1,51 +1,104 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ImagePlus, Music4, Trash2, UserRound } from 'lucide-react';
+import { ImagePlus, Music4, Paintbrush, Pencil, ShieldCheck, SlidersHorizontal, Trash2, UserRound } from 'lucide-react';
 import type { EntryOption } from '../auth/EntryScreen';
 import { BIO_MAX, canDecorateProfile, canHaveSong, MEDIA_TYPES, PROFILE_LEVEL, SONG_TITLE_MAX, STORY_MAX } from '../../shared/rules';
 import type { Me, Person, PersonProfile } from '../../shared/types';
 import { errorText, get, post } from '../lib/api';
+import { display } from '../lib/display';
 import type { ChatEngine } from '../lib/engine';
 import { checkFile, prepareAvatar, prepareImage, upload } from '../lib/media';
+import { Badge } from '../ui/Badge';
 import { Dialog, ErrorLine, useAction } from '../ui/Dialog';
 import { LevelStar } from '../ui/LevelStar';
+import { Switch } from '../ui/Switch';
 import { InstallButton } from '../ui/InstallButton';
 import { AppearanceSettings } from './AppearanceSettings';
 import { AudioPlayer, PrivateImage } from './Attachment';
 import { OperationsLog } from './OperationsLog';
+import { OwnerEmail } from './OwnerEmail';
 import { PersonRow } from './PersonRow';
+
+const TABS = { general: 'عام', privacy: 'الخصوصية', account: 'حسابي' };
+export type SettingsTab = keyof typeof TABS;
 
 interface Props {
   engine: ChatEngine;
   me: Me;
+  tab: SettingsTab;
+  /** Reports and contact messages nobody has dealt with. */
+  waiting: number;
+  onTab: (tab: SettingsTab) => void;
   onClose: () => void;
   onProfile: (person: Person) => void;
+  onRename: () => void;
+  /** Absent for whoever may not change the room, run it, or see the control panel. */
+  onStyle?: () => void;
+  onRoom?: () => void;
+  onAdmin?: () => void;
   onLeave: (next: EntryOption | null) => void;
 }
 
-export function SettingsDialog({ engine, me, onClose, onProfile, onLeave }: Props) {
+/** Every option behind the bottom button, in three tabs. All stay loaded, so nothing half written is lost between them. */
+export function SettingsDialog({ engine, me, tab, waiting, onTab, onClose, onProfile, onRename, onStyle, onRoom, onAdmin, onLeave }: Props) {
   const { busy, error, run } = useAction();
   const set = (change: Parameters<ChatEngine['saveSettings']>[0]) => run(() => engine.saveSettings(change));
   const guest = me.role === 'guest';
+  const page = (id: SettingsTab, children: ReactNode) => (
+    <div role="tabpanel" id={`settings-${id}`} aria-labelledby={`settings-tab-${id}`} hidden={tab !== id} className="space-y-5">
+      {children}
+    </div>
+  );
+  const shortcut = (label: string, Icon: typeof Pencil, act: (() => void) | undefined, badge?: ReactNode) =>
+    act && (
+      <button type="button" onClick={act} className="btn btn-quiet !min-h-10 !px-2.5 text-sm">
+        <Icon aria-hidden="true" className="size-4.5 shrink-0 text-gold" />
+        {label}
+        {badge}
+      </button>
+    );
 
   return (
-    <Dialog title="الإعدادات والخصوصية" onClose={onClose}>
-      <div className="space-y-7">
-        <section>
-          <Heading>المظهر والصوت</Heading>
-          <AppearanceSettings me={me} busy={busy} onChange={set} onSignUp={() => onLeave('signUp')} />
-          <ErrorLine>{error}</ErrorLine>
-        </section>
+    <Dialog title="الخيارات" onClose={onClose}>
+      <div role="tablist" aria-label="أقسام الخيارات" className="-mt-1.5 mb-4 grid grid-cols-3 gap-1 rounded-xl bg-night p-1">
+        {(Object.keys(TABS) as SettingsTab[]).map((id) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            id={`settings-tab-${id}`}
+            aria-selected={tab === id}
+            aria-controls={`settings-${id}`}
+            onClick={() => onTab(id)}
+            className={`min-h-9 rounded-lg text-sm font-medium ${tab === id ? 'bg-gold-deep text-gold' : 'text-soft hover:bg-raise'}`}
+          >
+            {TABS[id]}
+          </button>
+        ))}
+      </div>
+      <ErrorLine>{error}</ErrorLine>
 
+      {page('general', <>
+        {(onAdmin || onRoom || onStyle) && (
+          <div className="flex flex-wrap gap-2 *:flex-auto">
+            {shortcut('لوحة التحكم', ShieldCheck, onAdmin, waiting > 0 && <Badge urgent count={waiting} />)}
+            {shortcut('لوحة الغرفة', SlidersHorizontal, onRoom)}
+            {shortcut('تخصيص الغرفة', Paintbrush, onStyle)}
+          </div>
+        )}
+        <AppearanceSettings me={me} busy={busy} onChange={set} onSignUp={() => onLeave('signUp')} />
+        <InstallButton />
+      </>)}
+
+      {page('privacy', <>
         <section>
-          <Heading>الخصوصية</Heading>
-          <Toggle
+          <Switch
             label="إغلاق الخاص"
             hint="لا يستطيع أحد مراسلتك، ولا تراسل أحداً حتى تفتحه."
             on={me.dmClosed}
             disabled={busy}
             onChange={(on) => set({ dmClosed: on })}
           />
-          <Toggle
+          <Switch
             label="تعطيل الوسائط في الخاص"
             hint="تبقى الكتابة فقط: بلا صور ولا فيديو ولا صوت."
             on={me.blockMedia}
@@ -53,7 +106,7 @@ export function SettingsDialog({ engine, me, onClose, onProfile, onLeave }: Prop
             onChange={(on) => set({ blockMedia: on })}
           />
           {!guest && (
-            <Toggle
+            <Switch
               label="إخفاء الأصدقاء"
               hint="لا يرى أحد غيرك قائمة أصدقائك في ملفك."
               on={me.hideFriends}
@@ -62,32 +115,36 @@ export function SettingsDialog({ engine, me, onClose, onProfile, onLeave }: Prop
             />
           )}
         </section>
-
-        {guest ? (
-          <section>
-            <Heading>حسابك</Heading>
-            <p className="text-sm leading-relaxed text-soft">
-              أنت زائر: لك الغرف العامة والكتابة والصوت في الخاص. اسمك مؤقت ويُحذف بعد 3 أيام من آخر زيارة. الحساب محفوظ دائماً، ويضيف الأصدقاء والصور والفيديو والنقاط.
-            </p>
-            <div className="mt-3 flex gap-2">
-              <button type="button" onClick={() => onLeave('signUp')} className="btn btn-main flex-1">إنشاء حساب</button>
-              <button type="button" onClick={() => onLeave('member')} className="btn btn-quiet flex-1">دخول الأعضاء</button>
-            </div>
-          </section>
-        ) : (
-          <ProfileEditor engine={engine} me={me} />
-        )}
-
-        {!guest && (
-          <section>
-            <Heading>سجل نقاطي</Heading>
-            <History myId={me.id} />
-          </section>
-        )}
-
         <Ignored engine={engine} onProfile={onProfile} />
-        <InstallButton />
-      </div>
+      </>)}
+
+      {page('account', guest ? (
+        <section>
+          <p className="text-sm leading-relaxed text-soft">
+            أنت زائر: {display().guestsExpire ? 'اسمك مؤقت ويُحذف بعد 3 أيام من آخر زيارة.' : 'اسمك مؤقت ويبقى على هذا المتصفح فقط.'} الحساب محفوظ دائماً، وتزيد معه المزايا.
+          </p>
+          <div className="mt-3 flex gap-2">
+            <button type="button" onClick={() => onLeave('signUp')} className="btn btn-main flex-1">إنشاء حساب</button>
+            <button type="button" onClick={() => onLeave('member')} className="btn btn-quiet flex-1">دخول الأعضاء</button>
+          </div>
+        </section>
+      ) : <>
+        <button type="button" onClick={onRename} className="btn btn-quiet w-full">
+          <Pencil aria-hidden="true" className="size-4.5 text-gold" />
+          تعديل الاسم
+        </button>
+        <ProfileEditor engine={engine} me={me} />
+        {me.role === 'owner' && (
+          <section>
+            <Heading>بريد المالك</Heading>
+            <OwnerEmail />
+          </section>
+        )}
+        <section>
+          <Heading>سجل نقاطي</Heading>
+          <History myId={me.id} />
+        </section>
+      </>)}
     </Dialog>
   );
 }
@@ -105,30 +162,6 @@ function History({ myId }: { myId: string }) {
 
 const Heading = ({ children }: { children: ReactNode }) => <h3 className="mb-2 text-sm font-medium text-gold">{children}</h3>;
 
-interface ToggleProps {
-  label: string;
-  hint: string;
-  on: boolean;
-  disabled: boolean;
-  onChange: (on: boolean) => void;
-}
-
-function Toggle({ label, hint, on, disabled, onChange }: ToggleProps) {
-  return (
-    <label className="relative flex cursor-pointer items-center gap-4 border-b border-line py-3">
-      <span className="flex-1">
-        <span className="block font-medium">{label}</span>
-        <span className="block text-sm text-soft">{hint}</span>
-      </span>
-      <input type="checkbox" role="switch" checked={on} disabled={disabled} onChange={(e) => onChange(e.target.checked)} className="peer sr-only" />
-      <span
-        aria-hidden="true"
-        className="relative h-7 w-12 shrink-0 rounded-full bg-raise transition-colors after:absolute after:start-1 after:top-1 after:size-5 after:rounded-full after:bg-soft after:transition-transform peer-checked:bg-teal peer-checked:after:-translate-x-5 peer-checked:after:bg-night peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-teal"
-      />
-    </label>
-  );
-}
-
 function ProfileEditor({ engine, me }: { engine: ChatEngine; me: Me }) {
   const [profile, setProfile] = useState<PersonProfile | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -142,7 +175,9 @@ function ProfileEditor({ engine, me }: { engine: ChatEngine; me: Me }) {
   const storyInput = useRef<HTMLInputElement>(null);
   const avatarInput = useRef<HTMLInputElement>(null);
   const allowed = canDecorateProfile(me);
-  const songAllowed = canHaveSong(me);
+  const { songs, stories } = display().features;
+  const songAllowed = canHaveSong(me) && (songs || me.role === 'owner');
+  const storyAllowed = allowed && (stories || me.role === 'owner');
 
   useEffect(() => {
     let current = true;
@@ -182,7 +217,7 @@ function ProfileEditor({ engine, me }: { engine: ChatEngine; me: Me }) {
         <Heading>الملف الشخصي</Heading>
         {!allowed && (
           <p className="text-sm leading-relaxed text-soft">
-            الصورة والسيرة والستوري تُفتح عند المستوى {PROFILE_LEVEL}، ولرتبة VIP والألقاب والمشرفين. مستواك الآن {me.points}.
+            الصورة والسيرة والستوري تُفتح عند المستوى {PROFILE_LEVEL}، وللعضو المميز والألقاب والمشرفين. مستواك الآن {me.points}.
           </p>
         )}
       </div>
@@ -284,7 +319,7 @@ function ProfileEditor({ engine, me }: { engine: ChatEngine; me: Me }) {
           {profile.story.text && <p className="mt-2 [overflow-wrap:anywhere]">{profile.story.text}</p>}
         </div>
       )}
-      {allowed && (
+      {storyAllowed && (
         <div>
           <label className="flex flex-col gap-1.5 text-sm text-soft">
             ستوري جديد، يختفي بعد 24 ساعة

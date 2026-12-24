@@ -1,9 +1,34 @@
 import { CircleSmall, Crown, Mars, ShieldCheck, Venus } from 'lucide-react';
 import { countryName } from '../../shared/countries';
-import { findRoom } from '../../shared/rooms';
-import { AWARDS, TITLES } from '../../shared/rules';
+import { AWARDS, DIAMOND_LEVEL, isStaff, TITLES } from '../../shared/rules';
 import type { Award, Gender, Person } from '../../shared/types';
 import { FLAGS } from '../chat/flags';
+import { directionOf, drawn, drawnName, isOrnate } from '../lib/arabic';
+import { colorOf, display } from '../lib/display';
+import { findRoom } from '../lib/rooms';
+import diamond from './royal/diamond.svg';
+import { OwnerTitle } from './OwnerTitle';
+
+/** Anyone's name, wherever it is written: letters joined, in its own direction. */
+export function Name({ children, className = '', color }: NameProps) {
+  const text = drawnName(children);
+  return (
+    <bdi dir={directionOf(children)} className={`${className} ${isOrnate(text) ? 'font-naskh' : ''}`} style={color ? { color } : undefined}>
+      {text}
+    </bdi>
+  );
+}
+interface NameProps {
+  children: string;
+  className?: string;
+  color?: string | null;
+}
+
+/** A sentence that may contain names: letters joined, and in the ornate font only when it needs one. */
+export function Words({ children }: { children: string }) {
+  const text = drawn(children);
+  return isOrnate(text) ? <span className="font-naskh">{text}</span> : <>{text}</>;
+}
 
 export function Flag({ country }: { country: string | null }) {
   if (!country || !FLAGS[country]) return null;
@@ -24,14 +49,20 @@ export function GenderSign({ gender }: { gender: Gender }) {
   return <Icon role="img" aria-label={label} strokeWidth={2.5} className={`size-3.5 shrink-0 ${color}`} />;
 }
 
-/** A name in the colour its owner chose, with their gender sign and country's flag. */
-export function PersonName({ person, className = '' }: { person: Person; className?: string }) {
-  const plain = !person.title && (person.role === 'member' || person.role === 'guest');
+/** A name in the colour its owner chose, or the chat owner's royal title, with their gender sign and country's flag. */
+export function PersonName({ person, className = '', shine }: { person: Person; className?: string; shine?: boolean }) {
+  const { goldNames, diamonds } = display();
+  const gold = person.title !== null || isStaff(person.role) || (person.role === 'vip' && goldNames);
   return (
     <span className={`flex min-w-0 max-w-full items-center gap-1.5 ${className}`}>
-      <bdi className={`truncate ${plain ? 'text-ink' : 'text-gold'}`} style={{ color: person.nameColor ?? undefined }}>
-        {person.name}
-      </bdi>
+      {person.role === 'owner' ? (
+        <OwnerTitle name={person.name} color={person.nameColor} shine={shine} />
+      ) : (
+        <Name className={`name-line ${gold ? 'text-gold' : 'text-ink'}`} color={colorOf(person, person.nameColor)}>{person.name}</Name>
+      )}
+      {diamonds && person.role !== 'guest' && person.role !== 'owner' && person.points >= DIAMOND_LEVEL && (
+        <img src={diamond} alt={`المستوى ${DIAMOND_LEVEL} وما فوق`} className="size-3.5 shrink-0" />
+      )}
       <GenderSign gender={person.gender} />
       <Flag country={person.country} />
     </span>
@@ -57,9 +88,10 @@ export function AwardIcons({ person, max = 3 }: { person: Pick<Person, 'awards'>
 /** A royal title the owner granted. */
 export function TitleBadge({ person: { title } }: { person: Pick<Person, 'title'> }) {
   if (!title) return null;
+  const { crown, royalTitles } = display();
   return (
-    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[linear-gradient(100deg,#b8812a,#ffd977,#b8812a)] px-1.5 text-[0.7rem] font-bold leading-[1.15rem] text-night">
-      <Crown aria-hidden="true" fill="currentColor" className="size-3" />
+    <span className={royalTitles ? 'royal-badge' : 'inline-flex shrink-0 items-center gap-1 rounded-full border border-gold/60 px-1.5 text-tiny leading-[1.15rem] text-gold'}>
+      {crown && <Crown aria-hidden="true" fill="currentColor" className="size-3" />}
       {TITLES[title].label}
     </span>
   );
@@ -72,9 +104,9 @@ export function RoomBadge({ person }: { person: Person }) {
   if (!room) return null;
   const all = person.adminOf.map((id) => findRoom(id)?.name).join('، ');
   return (
-    <span title={`أدمن: ${all}`} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal px-1.5 text-[0.7rem] font-bold leading-[1.15rem] text-night">
+    <span title={`مستأجر: ${all}`} className="inline-flex shrink-0 items-center gap-1 rounded-full bg-teal px-1.5 text-tiny font-bold leading-[1.15rem] text-night">
       <ShieldCheck aria-hidden="true" className="size-3" />
-      أدمن {room.name}
+      مستأجر {room.name}
       {rest.length > 0 && ` +${rest.length}`}
     </span>
   );

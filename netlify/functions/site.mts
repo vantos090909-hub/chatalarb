@@ -1,11 +1,12 @@
 import type { Config } from '@netlify/functions';
 import { failure, json } from '../lib/http.js';
-import { readEntryLook } from '../lib/site.js';
+import { readApp, readEntryLook } from '../lib/site.js';
 
-/** What the entry screen needs before anyone signs in. */
+/** The name and look of the chat, which the entry screen needs before anyone signs in. */
 export default async () => {
   try {
-    return json({ look: await readEntryLook() });
+    const [look, app] = await Promise.all([readEntryLook(), readApp()]);
+    return json({ look, app });
   } catch (error) {
     return failure(error);
   }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { errorText } from '../lib/api';
+import { Words } from './PersonName';
 
 /** A native modal dialog: a sheet from the bottom on phones, a centred card on larger screens. */
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
@@ -24,13 +25,13 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
       className="mx-auto mb-0 mt-auto max-h-[calc(var(--app-height,100dvh)-1.5rem)] w-full max-w-md overflow-y-auto overscroll-contain rounded-t-2xl border border-line bg-deep p-0 text-ink sm:mb-auto sm:rounded-2xl"
     >
       <div className="animate-rise pb-[env(safe-area-inset-bottom)]">
-        <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-deep ps-5 pe-2">
-          <h2 className="py-3 font-kufi text-xl text-gold">{title}</h2>
+        <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-deep ps-4 pe-2">
+          <h2 className="py-2 text-base font-bold text-gold">{title}</h2>
           <button type="button" onClick={onClose} className="icon-btn" aria-label="إغلاق">
             <X className="size-5" />
           </button>
         </header>
-        <div className="p-5">{children}</div>
+        <div className="p-4">{children}</div>
       </div>
     </dialog>
   );
@@ -48,7 +49,7 @@ export function ConfirmDialog({ title, text, action, onConfirm, onClose }: Confi
   const { busy, error, run } = useAction();
   return (
     <Dialog title={title} onClose={onClose}>
-      <p className="leading-relaxed text-soft">{text}</p>
+      <p className="leading-relaxed text-soft"><Words>{text}</Words></p>
       <ErrorLine>{error}</ErrorLine>
       <div className="mt-5 flex gap-3">
         <button

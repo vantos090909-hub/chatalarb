@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { isGoogleEnabled, supabase } from '../lib/supabase';
+import { fitName } from '../../shared/rules';
 import type { Gender } from '../../shared/types';
 import { CountrySelect } from '../ui/CountrySelect';
 import { GenderSelect } from '../ui/GenderSelect';
@@ -72,7 +73,6 @@ export function AuthForm({ view, initialError = null, onViewChange, onPasswordSa
         });
         if (error) throw error;
         if (!data.session) {
-          setPassword('');
           setConfirming({ email: address, justSent: true });
         }
       } else if (view === 'forgot') {
@@ -119,6 +119,7 @@ export function AuthForm({ view, initialError = null, onViewChange, onPasswordSa
       <ConfirmEmail
         email={confirming.email}
         justSent={confirming.justSent}
+        password={password}
         onChangeEmail={() => setConfirming(null)}
         onSignIn={() => {
           setConfirming(null);
@@ -138,11 +139,10 @@ export function AuthForm({ view, initialError = null, onViewChange, onPasswordSa
             الاسم في الدردشة
             <input
               value={username}
-              onChange={(e) => setUsername(e.target.value)}
+              onChange={(e) => setUsername(fitName(e.target.value))}
               required
               pattern=".*\S.*"
               title="اكتب اسماً يظهر في الدردشة"
-              maxLength={30}
               autoComplete="nickname"
               className={FIELD}
             />
@@ -239,15 +239,18 @@ export function AuthForm({ view, initialError = null, onViewChange, onPasswordSa
 interface ConfirmEmailProps {
   email: string;
   justSent: boolean;
+  /** What was just typed in the form, to enter with once the address is confirmed. */
+  password: string;
   onChangeEmail: () => void;
   onSignIn: () => void;
 }
 
-function ConfirmEmail({ email, justSent, onChangeEmail, onSignIn }: ConfirmEmailProps) {
+function ConfirmEmail({ email, justSent, password, onChangeEmail, onSignIn }: ConfirmEmailProps) {
   const [wait, setWait] = useState(justSent ? RESEND_WAIT_SECONDS : 0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [resent, setResent] = useState(false);
+  const [entering, setEntering] = useState(false);
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -274,14 +277,25 @@ function ConfirmEmail({ email, justSent, onChangeEmail, onSignIn }: ConfirmEmail
     setWait(RESEND_WAIT_SECONDS);
   }
 
+  /** The link may open in another browser or app. This one can still enter as soon as the address is confirmed. */
+  async function enter() {
+    if (!supabase || busy || entering) return;
+    setEntering(true);
+    setError(null);
+    setResent(false);
+    const { error } = await supabase.auth.signInWithPassword({ email, password });
+    setEntering(false);
+    if (error) setError(authErrorMessage(error));
+  }
+
   return (
     <div className="space-y-4">
       <div role="status" className="space-y-2">
         <p className="text-lg font-bold text-ink">أكّد بريدك الإلكتروني</p>
         <p className="text-sm leading-relaxed text-soft">
           {justSent ? 'افتح رابط التأكيد المرسل إلى' : 'اطلب رابط تأكيد جديداً إلى'}{' '}
-          <bdi className="font-medium text-ink [overflow-wrap:anywhere]">{email}</bdi>، وستدخل بعده مباشرة إلى واجهة
-          الأعضاء.
+          <bdi className="font-medium text-ink [overflow-wrap:anywhere]">{email}</bdi>، ثم ارجع إلى هنا واضغط
+          «أكّدت بريدي».
         </p>
         {justSent && (
           <p className="text-sm leading-relaxed text-dim">
@@ -291,7 +305,10 @@ function ConfirmEmail({ email, justSent, onChangeEmail, onSignIn }: ConfirmEmail
       </div>
       {error && <ErrorMessage>{error}</ErrorMessage>}
       {resent && <Notice>أرسلنا رابطاً جديداً.</Notice>}
-      <button type="button" onClick={resend} disabled={busy || wait > 0} className={PRIMARY}>
+      <button type="button" onClick={enter} disabled={busy || entering} className={PRIMARY}>
+        {entering ? 'لحظة…' : 'أكّدت بريدي، أدخلني'}
+      </button>
+      <button type="button" onClick={resend} disabled={busy || wait > 0} className="btn btn-quiet w-full">
         {busy ? 'لحظة…' : wait > 0 ? `إعادة الإرسال بعد ${wait} ثانية` : 'إرسال رابط التأكيد'}
       </button>
       <div className="flex flex-wrap justify-between gap-3 text-sm">

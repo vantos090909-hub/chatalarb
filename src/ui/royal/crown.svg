@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 48">
+  <defs>
+    <linearGradient id="a" x1="6" x2="58" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#a3680f"/><stop offset=".2" stop-color="#ffe9a6"/><stop offset=".42" stop-color="#f0b63c"/><stop offset=".62" stop-color="#fff3c4"/><stop offset=".8" stop-color="#d9962a"/><stop offset="1" stop-color="#8a5510"/>
+    </linearGradient>
+    <linearGradient id="b" x1="10" x2="54" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8a5510"/><stop offset=".25" stop-color="#ffdf85"/><stop offset=".5" stop-color="#fff8dc"/><stop offset=".75" stop-color="#e3a238"/><stop offset="1" stop-color="#744508"/>
+    </linearGradient>
+    <radialGradient id="c" cx=".35" cy=".3" r=".75">
+      <stop stop-color="#fff"/><stop offset=".35" stop-color="#ffe59a"/><stop offset="1" stop-color="#a86c12"/>
+    </radialGradient>
+    <radialGradient id="d" cx=".35" cy=".25" r=".8">
+      <stop stop-color="#d9fff8"/><stop offset=".45" stop-color="#2fbfae"/><stop offset="1" stop-color="#06514b"/>
+    </radialGradient>
+  </defs>
+  <path fill="#6b400a" d="M10 33 19 14l8 12 5-10 5 10 8-12 9 19Z"/>
+  <ellipse cx="32" cy="33" rx="22" ry="5" fill="#3d2404"/>
+  <path fill="url(#a)" stroke="#5a360a" stroke-width="1.4" stroke-linejoin="round" d="m5 14 14 11L32 7l13 18 14-11-5 22q-22 8-44 0Z"/>
+  <path fill="#7a480a" opacity=".42" d="m32 7 13 18-13 14ZM59 14 45 25l3 13 6-2ZM19 25 5 14l5 22 2 .7Z"/>
+  <path fill="#fff" opacity=".45" d="M32 9 21 25l11 9Z"/>
+  <path fill="url(#b)" stroke="#5a360a" stroke-width="1.4" stroke-linejoin="round" d="M10 34q22 8 44 0l-1 8q-21 7-42 0Z"/>
+  <path fill="none" stroke="#fffbe8" stroke-width="1" opacity=".8" d="M11.500 35.800q20.500 7 41 0"/>
+  <g stroke="#5a360a" stroke-width="1">
+    <circle cx="5.500" cy="12.500" r="4" fill="url(#c)"/><circle cx="58.500" cy="12.500" r="4" fill="url(#c)"/><circle cx="32" cy="6" r="5" fill="url(#c)"/>
+    <ellipse cx="32" cy="41.300" rx="4.600" ry="3.600" fill="url(#d)"/><ellipse cx="19" cy="40" rx="3" ry="2.700" fill="url(#d)"/><ellipse cx="45" cy="40" rx="3" ry="2.700" fill="url(#d)"/>
+  </g>
+</svg>

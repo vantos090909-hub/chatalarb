@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Play, Plus, Square, Trash2, X } from 'lucide-react';
-import { findRoom, roomLabel } from '../../shared/rooms';
+import { roomLabel } from '../../shared/rooms';
 import { STATION_COUNTRIES, STATION_NAME_MAX, STATIONS_LIMIT, type Station } from '../../shared/radio';
 import { ROLE_LABELS, TITLES } from '../../shared/rules';
+import { TONE_EVENTS, TONES, type ToneEvent, type ToneId, type Tones } from '../../shared/tones';
 import type { Look, Person, Subscriptions } from '../../shared/types';
 import { errorText, get, post } from '../lib/api';
 import { dateText } from '../lib/dates';
+import type { ChatEngine } from '../lib/engine';
 import { play, stop, useRadio } from '../lib/radio';
+import { findRoom } from '../lib/rooms';
 import { rememberEntryLook, useEntryLook } from '../lib/site';
+import { ring } from '../lib/sound';
 import { ErrorLine, useAction } from '../ui/Dialog';
+import { SaveBar } from '../ui/SaveBar';
 import { LookEditor } from './LookEditor';
 import { PersonRow } from './PersonRow';
 
@@ -30,7 +35,7 @@ export function SubscriptionList({ onProfile, paused }: { onProfile: (person: Pe
   if (!data) return error ? <ErrorLine>{error}</ErrorLine> : <p role="status" className="px-2 text-sm text-soft">جارٍ التحميل…</p>;
   return (
     <div className="space-y-4">
-      <p className="px-2 text-sm leading-relaxed text-soft">افتح ملف العضو لتأجيره غرفة، أو لتجديد رتبة أو لقب أو تأجير أو إنهائه. ينتهي كل منها وحده في موعده.</p>
+      <p className="px-2 text-sm leading-relaxed text-soft">افتح ملف الشخص لتأجيره غرفة، أو لتجديد رتبة أو لقب أو تأجير أو إنهائه. ينتهي كل منها وحده في موعده.</p>
       <section>
         <Heading>الغرف المؤجرة ({data.rentals.length})</Heading>
         {data.rentals.length === 0 && <p className="px-2 text-sm text-soft">لا غرف مؤجرة الآن.</p>}
@@ -143,6 +148,7 @@ export function EntryLook() {
 export function RadioStations() {
   const [stations, setStations] = useState<Station[] | null>(null);
   const [saved, setSaved] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const { busy, error, run } = useAction();
   const radio = useRadio();
   useEffect(() => void run(async () => setStations((await get<{ stations: Station[] }>('radio')).stations)), []);
@@ -151,6 +157,7 @@ export function RadioStations() {
 
   const change = (next: Station[]) => {
     setSaved(false);
+    setDirty(true);
     setStations(next);
   };
   const patch = (id: string, part: Partial<Station>) => change(stations.map((station) => (station.id === id ? { ...station, ...part } : station)));
@@ -158,6 +165,7 @@ export function RadioStations() {
     run(async () => {
       setStations((await post<{ stations: Station[] }>('radio', { stations: list })).stations);
       setSaved(true);
+      setDirty(false);
     });
 
   return (
@@ -176,7 +184,7 @@ export function RadioStations() {
             <li key={station.id} className="space-y-2 rounded-xl border border-line p-3">
               <div className="flex gap-2">
                 <input value={station.name} required maxLength={STATION_NAME_MAX} aria-label="اسم القناة" placeholder="اسم القناة" onChange={(event) => patch(station.id, { name: event.target.value })} className="field min-w-0 flex-1 !py-2" />
-                <select value={station.country} aria-label="بلد القناة" onChange={(event) => patch(station.id, { country: event.target.value as Station['country'] })} className="field !w-32 !py-2">
+                <select value={station.country} aria-label="بلد القناة" onChange={(event) => patch(station.id, { country: event.target.value as Station['country'] })} className="field !w-auto shrink-0 !py-2">
                   {STATION_COUNTRIES.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
                 </select>
               </div>
@@ -198,12 +206,50 @@ export function RadioStations() {
         <Plus className="size-5" />
         إضافة قناة
       </button>
-      <button type="submit" disabled={busy || stations.length === 0} className="btn btn-main w-full">حفظ القنوات</button>
       <button type="button" disabled={busy} onClick={() => save([])} className="min-h-11 w-full text-sm text-teal underline underline-offset-4">
         إعادة القنوات الأصلية
       </button>
-      {saved && !error && <p role="status" className="text-sm text-teal">حُفظت القنوات.</p>}
-      <ErrorLine>{error}</ErrorLine>
+      <SaveBar busy={busy} dirty={dirty && stations.length > 0} error={error} note={dirty ? 'تغييرات لم تُحفظ' : saved ? 'حُفظت القنوات.' : null} />
     </form>
+  );
+}
+
+/** The sound of each kind of news, for everyone. Choosing one plays it and saves it. */
+export function ToneSettings({ engine, tones }: { engine: ChatEngine; tones: Tones }) {
+  const [chosen, setChosen] = useState(tones);
+  const { busy, error, run } = useAction();
+  const choose = (event: ToneEvent, tone: ToneId | null) =>
+    run(async () => {
+      const before = chosen;
+      const next = { ...chosen, [event]: tone };
+      setChosen(next);
+      ring(tone);
+      try {
+        await post('tones', next);
+      } catch (cause) {
+        setChosen(before);
+        throw cause;
+      }
+      engine.poke();
+    });
+  return (
+    <section className="space-y-3 px-2">
+      <p className="text-sm leading-relaxed text-soft">تُسمع هذه النغمات عند الجميع، ومن أسكت النغمات عنده لا يسمعها.</p>
+      <ul className="space-y-2">
+        {(Object.entries(TONE_EVENTS) as [ToneEvent, string][]).map(([event, label]) => (
+          <li key={event} className="flex items-center gap-2">
+            <label className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+              <span className="flex-1">{label}</span>
+              <select value={chosen[event] ?? ''} disabled={busy} onChange={(change) => choose(event, (change.target.value || null) as ToneId | null)} className="field !w-36 !py-2">
+                <option value="">بلا صوت</option>
+                {(Object.entries(TONES) as [ToneId, { label: string }][]).map(([id, tone]) => <option key={id} value={id}>{tone.label}</option>)}
+              </select>
+            </label>
+            <button type="button" disabled={!chosen[event]} aria-label={`سماع نغمة ${label}`} onClick={() => ring(chosen[event])} className="icon-btn"><Play className="size-5" /></button>
+          </li>
+        ))}
+      </ul>
+      <ErrorLine>{error}</ErrorLine>
+    </section>
   );
 }

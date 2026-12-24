@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { Station } from '../../shared/radio';
+import { app } from './site';
 
 const VOLUME_KEY = 'chat-radio-volume';
 
@@ -35,7 +36,7 @@ export function play(station: Station) {
     // AbortError: another station or a stop came before this one began.
     if (error.name !== 'AbortError' && state.station?.url === station.url && state.status !== 'off') set({ status: 'failed' });
   });
-  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: station.name, artist: 'شات العرب' });
+  if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({ title: station.name, artist: app().name });
 }
 
 /** Drops the connection too: a paused live stream would otherwise keep using the visitor's data. */

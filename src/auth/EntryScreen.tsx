@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ChevronDown, Clock, LogIn, UserPlus, VenetianMask } from 'lucide-react';
-import { GUEST_HOURS, NAME_MAX } from '../../shared/rules';
+import { FRESH_LEVEL, FRESH_SECONDS, GUEST_HOURS, NAME_MAX } from '../../shared/rules';
 import type { Gender } from '../../shared/types';
-import { errorText, type GuestDetails } from '../lib/api';
-import { useEntryLook } from '../lib/site';
+import { banText, errorText, type GuestDetails } from '../lib/api';
+import { useApp, useEntryLook } from '../lib/site';
 import { Backdrop } from '../ui/Backdrop';
 import { CountrySelect } from '../ui/CountrySelect';
 import { GenderSelect } from '../ui/GenderSelect';
@@ -169,6 +169,50 @@ export function LoadingScreen() {
   );
 }
 
+const TURN = 2 * Math.PI * 46;
+
+/** A short wait before the chat opens, with the time left. The chat is already loading behind it. */
+export function FreshScreen({ endsAt, onEnter, onSignOut }: { endsAt: number; onEnter: () => void; onSignOut: () => void }) {
+  const [now, setNow] = useState(Date.now);
+  const left = Math.max(0, Math.ceil((endsAt - now) / 1000));
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, []);
+  useEffect(() => {
+    if (left === 0) onEnter();
+  }, [left, onEnter]);
+
+  return (
+    <Shell>
+      <section aria-labelledby="fresh-title" className={`${CARD} text-center`}>
+        <h2 id="fresh-title" className="text-lg font-bold">نعتذر منك، لحظات وتدخل</h2>
+        <p role="timer" aria-label={`باقي ${left} ثانية`} className="relative mx-auto grid size-32 place-items-center">
+          <svg viewBox="0 0 100 100" fill="none" strokeWidth="4" aria-hidden="true" className="absolute inset-0 -rotate-90">
+            <circle cx="50" cy="50" r="46" className="stroke-line" />
+            <circle
+              cx="50"
+              cy="50"
+              r="46"
+              strokeLinecap="round"
+              strokeDasharray={TURN}
+              strokeDashoffset={TURN * (1 - left / FRESH_SECONDS)}
+              className="stroke-gold transition-[stroke-dashoffset] duration-300"
+            />
+          </svg>
+          <span className="text-5xl font-bold tabular-nums text-gold">{left}</span>
+        </p>
+        <p className="leading-relaxed text-soft">
+          نجهّز لك الشات من جديد. تدخل تلقائياً عند انتهاء العدّاد. من المستوى {FRESH_LEVEL + 1} يكون الدخول فورياً.
+        </p>
+        <button type="button" onClick={onSignOut} className={`${LINK} text-sm`}>
+          خروج
+        </button>
+      </section>
+    </Shell>
+  );
+}
+
 export function LoadFailedScreen({ onRetry, onSignOut }: { onRetry: () => void; onSignOut: () => void }) {
   return (
     <Shell>
@@ -185,18 +229,32 @@ export function LoadFailedScreen({ onRetry, onSignOut }: { onRetry: () => void; 
   );
 }
 
+export function BannedScreen({ until, onSignOut }: { until: string | null; onSignOut: () => void }) {
+  return (
+    <Shell>
+      <div className={CARD}>
+        <p role="alert" className="leading-relaxed">{banText(until)}</p>
+        <button type="button" onClick={onSignOut} className={`${LINK} text-sm`}>
+          خروج
+        </button>
+      </div>
+    </Shell>
+  );
+}
+
 function Shell({ children }: { children: ReactNode }) {
   const look = useEntryLook();
+  const { name } = useApp();
   useEffect(() => {
-    document.title = 'شات العرب';
-  }, []);
+    document.title = name;
+  }, [name]);
 
   return (
     <main className="lattice relative min-h-dvh overflow-clip px-5 py-10 md:grid md:grid-cols-[1fr_27rem] md:items-start md:gap-12 md:px-[7vw] md:pt-[15vh]">
       <Backdrop look={look} />
       <Khatam className="pointer-events-none absolute -end-24 -top-28 -z-10 size-72 text-gold/25 md:-bottom-[22vh] md:-start-[10vw] md:end-auto md:top-auto md:size-[78vh] md:text-gold/20" />
       <header className="mb-8 md:mb-0">
-        <h1 className="font-kufi text-6xl leading-tight text-gold md:text-[7.5rem] md:leading-[1.15]">شات العرب</h1>
+        <h1 className="font-kufi text-6xl leading-tight text-gold [overflow-wrap:anywhere] md:text-[7.5rem] md:leading-[1.15]">{name}</h1>
         <p className="mt-2 max-w-md text-base leading-relaxed text-soft md:mt-6 md:text-xl">
           غرفة لكل بلد عربي، وغرف للموسيقى والألعاب، ورسائل خاصة مع أصدقائك.
         </p>

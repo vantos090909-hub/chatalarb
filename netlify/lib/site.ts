@@ -1,21 +1,23 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { query } from '../../db/index.js';
+import { APP_NAME_MAX, DEFAULT_APP, ICON_SIZES, type AppIdentity } from '../../shared/app.js';
 import { DEFAULT_STATIONS, STATION_COUNTRIES, STATION_NAME_MAX, STATIONS_LIMIT, type Station } from '../../shared/radio.js';
-import { canManageMembers, CONTACT_MAX, ROOM_COLORS } from '../../shared/rules.js';
-import type { ContactMessage, Look, Person } from '../../shared/types.js';
+import { displayOf, type Policy } from '../../shared/permissions.js';
+import { CONTACT_MAX, isOwner, ROOM_COLORS, type RoomPart } from '../../shared/rules.js';
+import { DEFAULT_TONES, TONE_EVENTS, TONES, type ToneEvent, type Tones } from '../../shared/tones.js';
+import type { Room } from '../../shared/rooms.js';
+import type { ContactMessage, Look, Person, SiteSetup } from '../../shared/types.js';
+import { note } from './audit.js';
 import { cleanText, json, Refusal, uuid } from './http.js';
 import type { PersonRow } from './identity.js';
 import { finishedUpload, removeMedia } from './media.js';
+import { demand, demandFeature } from './policy.js';
 import { PERSON } from './private.js';
-import { assertMayStyle } from './rooms.js';
+import { assertMayCustomize } from './rooms.js';
 
 const CONTACTS_PER_HOUR = 5;
 const PLAIN: Look = { color: null, imageId: null };
-
-function assertOwner(me: PersonRow) {
-  if (!canManageMembers(me.role)) throw new Refusal(422, 'owner_only');
-}
 
 async function readSetting<T>(key: string): Promise<T | null> {
   const [row] = await query<{ value: T }>(sql`select value from app_settings where key = ${key}`);
@@ -46,7 +48,11 @@ async function nextLook(me: PersonRow, body: Record<string, unknown>, current: L
 }
 
 export async function saveRoomLook(me: PersonRow, body: Record<string, unknown>): Promise<Response> {
-  const roomId = assertMayStyle(me, body.room);
+  const parts: RoomPart[] = [];
+  if (body.color !== undefined) parts.push('color');
+  if (body.image !== undefined) parts.push('image');
+  if (parts.length === 0) throw new Refusal(400, 'bad_request');
+  const { id: roomId } = await assertMayCustomize(me, body.room, ...parts);
   const current = (await readRoomLook(roomId)) ?? PLAIN;
   const look = await nextLook(me, body, current, roomId);
   await query(sql`
@@ -55,18 +61,77 @@ export async function saveRoomLook(me: PersonRow, body: Record<string, unknown>)
     on conflict (room_id) do update
       set color = excluded.color, image_id = excluded.image_id, changed_by = excluded.changed_by, changed_at = now()`);
   if (current.imageId !== look.imageId) await removeMedia([current.imageId]);
+  await note(me, 'roomStyled', { roomId });
   return json({ look });
 }
 
 export const readEntryLook = async (): Promise<Look> => (await readSetting<Look>('entry')) ?? PLAIN;
 
 export async function saveEntryLook(me: PersonRow, body: Record<string, unknown>): Promise<Response> {
-  assertOwner(me);
+  demand(me, 'site');
   const current = await readEntryLook();
   const look = await nextLook(me, body, current);
   await saveSetting('entry', look);
+  await note(me, 'entry');
   if (current.imageId !== look.imageId) await removeMedia([current.imageId]);
   return json({ look });
+}
+
+export const readApp = async (): Promise<AppIdentity> => ({ ...DEFAULT_APP, ...(await readSetting<Partial<AppIdentity>>('app')) });
+
+/** The name, the icon and the opening map. Whatever the request leaves out stays as it was. */
+export async function saveApp(me: PersonRow, body: Record<string, unknown>): Promise<Response> {
+  if (!isOwner(me.role)) throw new Refusal(422, 'owner_only');
+  const current = await readApp();
+  const next = { ...current };
+  const changes: string[] = [];
+  if (body.name !== undefined) {
+    const name = cleanText(body.name, APP_NAME_MAX).replace(/\s+/g, ' ');
+    if (!name) throw new Refusal(400, 'bad_request');
+    next.name = name;
+    changes.push(`الاسم «${name}»`);
+  }
+  if (body.icons === null) {
+    next.icons = null;
+    changes.push('الأيقونة الأصلية');
+  } else if (body.icons !== undefined) {
+    const given = body.icons as Record<string, unknown>;
+    const uploads = ICON_SIZES.map(async (size) => [size, (await finishedUpload(me, uuid(given[size]), 'icon')).id]);
+    next.icons = Object.fromEntries(await Promise.all(uploads));
+    changes.push('أيقونة جديدة');
+  }
+  if (typeof body.splash === 'boolean') {
+    next.splash = body.splash;
+    changes.push(body.splash ? 'تشغيل خريطة الافتتاح' : 'إيقاف خريطة الافتتاح');
+  }
+  if (changes.length === 0) throw new Refusal(400, 'bad_request');
+  await saveSetting('app', next);
+  await note(me, 'app', { note: changes.join('، ') });
+  if (body.icons !== undefined && current.icons) await removeMedia(Object.values(current.icons));
+  return json({ app: next });
+}
+
+/** Rooms, sounds and what is switched on for the browser, or null while the version it holds is current. */
+export async function siteSetup(rooms: Room[], policy: Policy, known: string | null): Promise<SiteSetup | null> {
+  const [savedTones, app] = await Promise.all([readSetting<Partial<Tones>>('tones'), readApp()]);
+  const tones: Tones = { ...DEFAULT_TONES, ...savedTones };
+  const display = displayOf(policy);
+  const version = createHash('sha1').update(JSON.stringify([rooms, tones, display, app])).digest('hex').slice(0, 12);
+  return version === known ? null : { version, rooms, tones, display, app };
+}
+
+export async function saveTones(me: PersonRow, body: Record<string, unknown>): Promise<Response> {
+  demand(me, 'site');
+  const tones = Object.fromEntries(
+    Object.keys(TONE_EVENTS).map((event) => {
+      const tone = body[event];
+      if (tone !== null && !(typeof tone === 'string' && Object.hasOwn(TONES, tone))) throw new Refusal(400, 'bad_request');
+      return [event as ToneEvent, tone];
+    })
+  );
+  await saveSetting('tones', tones);
+  await note(me, 'tones');
+  return json({ saved: true });
 }
 
 export async function readRadio(): Promise<Response> {
@@ -75,7 +140,7 @@ export async function readRadio(): Promise<Response> {
 
 /** Saves the whole list at once. An empty list brings the original stations back. */
 export async function saveRadio(me: PersonRow, body: Record<string, unknown>): Promise<Response> {
-  assertOwner(me);
+  demand(me, 'site');
   if (!Array.isArray(body.stations) || body.stations.length > STATIONS_LIMIT) throw new Refusal(400, 'bad_request');
   const stations = body.stations.map((entry: Record<string, unknown> | null): Station => {
     const name = cleanText(entry?.name, STATION_NAME_MAX);
@@ -88,10 +153,12 @@ export async function saveRadio(me: PersonRow, body: Record<string, unknown>): P
   });
   if (stations.length === 0) await query(sql`delete from app_settings where key = 'radio'`);
   else await saveSetting('radio', stations);
+  await note(me, 'radio', { note: stations.map(({ name }) => name).join('، ').slice(0, 300) });
   return readRadio();
 }
 
 export async function sendContact(me: PersonRow, body: Record<string, unknown>): Promise<Response> {
+  demandFeature(me, 'contact');
   const text = cleanText(body.text, CONTACT_MAX);
   if (!text) throw new Refusal(400, 'bad_request');
   const sent = await query(sql`
@@ -104,7 +171,7 @@ export async function sendContact(me: PersonRow, body: Record<string, unknown>):
 }
 
 export async function readContacts(me: PersonRow): Promise<Response> {
-  assertOwner(me);
+  demand(me, 'contacts');
   const rows = await query<{ id: string; person: Person; body: string; created_at: string | Date }>(sql`
     select c.id, ${PERSON}, c.body, c.created_at from contact_messages c join people p on p.id = c.person_id
     where c.closed_at is null order by c.created_at desc limit 100`);
@@ -120,7 +187,7 @@ export async function readContacts(me: PersonRow): Promise<Response> {
 
 /** Closes a contact message, with an answer that reaches its writer as a notice, or without one. */
 export async function closeContact(me: PersonRow, id: string, body: Record<string, unknown>): Promise<Response> {
-  assertOwner(me);
+  demand(me, 'contacts');
   const reply = cleanText(body.reply ?? '', CONTACT_MAX);
   const closed = await query(sql`
     with closed as (

@@ -1,17 +1,28 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Award, Megaphone, Search } from 'lucide-react';
-import { findRoom, roomLabel } from '../../shared/rooms';
-import { ANNOUNCEMENT_HOURS, ANNOUNCEMENT_MAX, canBroadcast, canGiveAwards, canManageMembers, CONTACT_MAX } from '../../shared/rules';
-import type { Announcement, ContactMessage, Me, Person, Report } from '../../shared/types';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { roomLabel, type Room } from '../../shared/rooms';
+import { can, type Ability } from '../../shared/permissions';
+import { CONTACT_MAX, isOwner } from '../../shared/rules';
+import type { ContactMessage, Me, Person, Report } from '../../shared/types';
 import { errorText, get, post } from '../lib/api';
 import type { ChatEngine, ChatState } from '../lib/engine';
+import { findRoom } from '../lib/rooms';
 import { useData } from '../lib/useData';
 import { ErrorLine, useAction } from '../ui/Dialog';
+import { AppSettings } from './AppSettings';
+import { MediaReview } from './MediaReview';
+import { News } from './News';
 import { OperationsLog } from './OperationsLog';
-import { BannedTerms, EntryLook, RadioStations, SubscriptionList } from './OwnerTools';
+import { Bans } from './OwnerBans';
+import { Members } from './OwnerMembers';
+import { Rooms } from './OwnerRooms';
+import { BannedTerms, EntryLook, RadioStations, SubscriptionList, ToneSettings } from './OwnerTools';
+import { PrivateWatch } from './OwnerWatch';
 import { Attachment } from './Attachment';
 import { AwardsPanel } from './Awards';
-import { EmptyNote, PersonRow } from './PersonRow';
+import { PermissionMatrix } from './PermissionMatrix';
+import { EmptyNote } from './PersonRow';
+import { partsOf } from './RoomCustomize';
+import { Name, Words } from '../ui/PersonName';
 
 const WHEN = new Intl.DateTimeFormat('ar-u-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
 
@@ -19,63 +30,88 @@ interface Props {
   engine: ChatEngine;
   state: ChatState;
   me: Me;
+  room: Room;
   onProfile: (person: Person) => void;
   /** True while a profile is open; the member list reloads when it closes, since points or rank may have changed. */
   paused: boolean;
 }
 
-type Section = 'reports' | 'awards' | 'contacts' | 'entry' | 'radio' | 'announce' | 'members' | 'subscriptions' | 'log' | 'terms';
+/** The parts of the panel in order, each open to whoever has the ability it needs. */
+const SECTIONS = {
+  rooms: { label: 'إدارة الغرف', needs: ['rooms'] },
+  members: { label: 'الأعضاء والزوار', needs: ['members'] },
+  matrix: { label: 'مصفوفة الصلاحيات (أ–ي)', needs: ['policy'] },
+  features: { label: 'الميزات', needs: ['policy'] },
+  awards: { label: 'التيجان والأوسمة', needs: ['awards'] },
+  bans: { label: 'الحظر', needs: ['ban', 'banIp', 'unbanIp'] },
+  watch: { label: 'مراقبة الخاص', needs: ['watch'] },
+  media: { label: 'الوسائط', needs: ['watch'] },
+  reports: { label: 'البلاغات', needs: ['reports'] },
+  news: { label: 'إشعار عام', needs: ['broadcast'] },
+  contacts: { label: 'رسائل المالك', needs: ['contacts'] },
+  subscriptions: { label: 'التأجير والاشتراكات', needs: ['roles', 'rooms'] },
+  log: { label: 'سجل التدقيق', needs: ['audit'] },
+  terms: { label: 'الروابط والمحظورات', needs: ['terms'] },
+  radio: { label: 'الراديو', needs: ['site'] },
+  tones: { label: 'النغمات', needs: ['site'] },
+  entry: { label: 'شاشة الدخول', needs: ['site'] },
+  app: { label: 'اسم التطبيق وأيقونته', needs: [] },
+} satisfies Record<string, { label: string; needs: Ability[] }>;
+type Section = keyof typeof SECTIONS;
 
-/** Reports for all staff, awards and announcements for administrators, and everything else for the owner. */
-export function AdminPanel({ engine, state, me, onProfile, paused }: Props) {
-  const [section, setSection] = useState<Section>('reports');
-  const sections: { id: Section; label: string; icon?: typeof Award }[] = [
-    { id: 'reports', label: state.openReports ? `البلاغات (${state.openReports})` : 'البلاغات' },
-    ...(canGiveAwards(me.role) ? [{ id: 'awards' as const, label: 'التيجان والأوسمة', icon: Award }] : []),
-    ...(canBroadcast(me.role) ? [{ id: 'announce' as const, label: 'إشعار عام' }] : []),
-    ...(canManageMembers(me.role)
-      ? [
-          { id: 'contacts' as const, label: state.openContacts ? `رسائل المالك (${state.openContacts})` : 'رسائل المالك' },
-          { id: 'members' as const, label: 'الأعضاء والنقاط' },
-          { id: 'subscriptions' as const, label: 'التأجير والاشتراكات' },
-          { id: 'log' as const, label: 'السجل' },
-          { id: 'terms' as const, label: 'المحظورات' },
-          { id: 'radio' as const, label: 'الراديو' },
-          { id: 'entry' as const, label: 'شاشة الدخول' },
-        ]
-      : []),
-  ];
+/** Everything about running the chat. The first owner sees every section; others see what their rank and the matrix allow. */
+export function AdminPanel({ engine, state, me, room, onProfile, paused }: Props) {
+  // Staff who rent a room find it here too, while the matrix lets them change something in it.
+  const ownRooms = me.adminOf.some((id) => {
+    const rented = findRoom(id);
+    return rented && partsOf(me, rented).length > 0;
+  });
+  const open = (Object.keys(SECTIONS) as Section[]).filter(
+    (id) => SECTIONS[id].needs.some((ability) => can(me, ability)) || (id === 'rooms' && ownRooms) || (id === 'app' && isOwner(me.role))
+  );
+  const [chosen, setChosen] = useState<Section>(state.openReports ? 'reports' : 'rooms');
+  // The matrix may close a section while it is on screen.
+  const section = open.includes(chosen) ? chosen : open[0];
+  const counts: Partial<Record<Section, number>> = { reports: state.openReports, contacts: state.openContacts };
+  if (!section) return <EmptyNote>لا صلاحيات مفعّلة لرتبتك الآن. يفعّلها المالك من مصفوفة الصلاحيات.</EmptyNote>;
 
   return (
     <div className="pb-4">
-      {sections.length > 1 && (
+      {open.length > 1 && (
         <div role="group" aria-label="أقسام الإدارة" className="flex flex-wrap gap-1 px-1 pb-3 pt-1">
-          {sections.map(({ id, label, icon: Icon }) => (
+          {open.map((id) => (
             <button
               key={id}
               type="button"
               aria-pressed={section === id}
-              onClick={() => setSection(id)}
-              className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-sm ${
+              onClick={() => setChosen(id)}
+              className={`min-h-8 rounded-full border px-2.5 text-sm ${
                 section === id ? 'border-gold bg-gold-deep text-gold' : 'border-line text-soft hover:bg-raise'
               }`}
             >
-              {Icon && <Icon aria-hidden="true" className="size-4" />}
-              {label}
+              {SECTIONS[id].label}{counts[id] ? ` (${counts[id]})` : ''}
             </button>
           ))}
         </div>
       )}
       {section === 'reports' && <Reports engine={engine} count={state.openReports} onProfile={onProfile} />}
+      {section === 'news' && <News engine={engine} me={me} room={room} latest={state.latestNews?.id ?? null} />}
+      {section === 'rooms' && <Rooms engine={engine} me={me} onProfile={onProfile} paused={paused} />}
+      {section === 'members' && <Members engine={engine} me={me} room={room} onProfile={onProfile} paused={paused} />}
       {section === 'awards' && <AwardsPanel engine={engine} me={me} paused={paused} />}
-      {section === 'announce' && <Announce engine={engine} current={state.announcement} />}
-      {section === 'members' && <Members onProfile={onProfile} paused={paused} />}
+      {section === 'bans' && <Bans me={me} onProfile={onProfile} paused={paused} />}
+      {section === 'matrix' && <PermissionMatrix key="matrix" engine={engine} groups={['owners', 'admins', 'advisors', 'members', 'guests']} />}
+      {section === 'features' && <PermissionMatrix key="features" engine={engine} groups={['features']} />}
+      {section === 'watch' && <PrivateWatch engine={engine} onProfile={onProfile} />}
+      {section === 'media' && <MediaReview engine={engine} onProfile={onProfile} />}
+      {section === 'tones' && <ToneSettings engine={engine} tones={state.tones} />}
       {section === 'subscriptions' && <SubscriptionList onProfile={onProfile} paused={paused} />}
       {section === 'log' && <div className="px-2"><OperationsLog /></div>}
       {section === 'terms' && <BannedTerms />}
       {section === 'contacts' && <ContactInbox engine={engine} count={state.openContacts} onProfile={onProfile} />}
       {section === 'radio' && <RadioStations />}
       {section === 'entry' && <EntryLook />}
+      {section === 'app' && <AppSettings />}
     </div>
   );
 }
@@ -125,9 +161,9 @@ function Reports({ engine, count, onProfile }: { engine: ChatEngine; count: numb
               <ol className="space-y-2 rounded-lg bg-night p-3 text-sm">
                 {report.messages.map((message) => (
                   <li key={message.id}>
-                    <bdi className={message.senderId === report.target.id ? 'font-bold text-rose' : 'font-bold text-soft'}>{message.senderName}</bdi>
+                    <Name className={message.senderId === report.target.id ? 'font-bold text-rose' : 'font-bold text-soft'}>{message.senderName}</Name>
                     {message.kind === 'text' ? (
-                      <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message.body}</p>
+                      <p dir="auto" className="whitespace-pre-wrap [overflow-wrap:anywhere]"><Words>{message.body}</Words></p>
                     ) : (
                       <Attachment kind={message.kind} mediaId={message.mediaId} />
                     )}
@@ -158,7 +194,7 @@ function Reports({ engine, count, onProfile }: { engine: ChatEngine; count: numb
 
 const PersonLink = ({ person, onOpen }: { person: Person; onOpen: (person: Person) => void }) => (
   <button type="button" onClick={() => onOpen(person)} className="font-bold underline decoration-line underline-offset-4 hover:decoration-gold">
-    <bdi>{person.name}</bdi>
+    <Name>{person.name}</Name>
   </button>
 );
 
@@ -210,91 +246,5 @@ function Contact({ contact, onProfile, onClosed }: { contact: ContactMessage; on
         <ErrorLine>{error}</ErrorLine>
       </form>
     </li>
-  );
-}
-
-function Announce({ engine, current }: { engine: ChatEngine; current: Announcement | null }) {
-  const [text, setText] = useState('');
-  const { busy, error, run } = useAction();
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    void run(async () => {
-      await post('announcements', { text });
-      setText('');
-      engine.poke();
-    });
-  }
-
-  return (
-    <section>
-      <Heading>إشعار عام</Heading>
-      <form onSubmit={submit} className="space-y-2 px-2">
-        <label className="flex flex-col gap-1.5 text-sm leading-relaxed text-soft">
-          يظهر أعلى الشاشة عند الجميع {ANNOUNCEMENT_HOURS} ساعة أو حتى تسحبه، ويبقى في الأخبار.
-          <textarea rows={2} required value={text} maxLength={ANNOUNCEMENT_MAX} onChange={(e) => setText(e.target.value)} className="field resize-none" />
-        </label>
-        <ErrorLine>{error}</ErrorLine>
-        <div className="flex gap-2">
-          <button type="submit" disabled={busy || !text.trim()} className="btn btn-main flex-1">
-            <Megaphone className="size-5" />
-            نشر الإشعار
-          </button>
-          {current && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  await post('announcements/withdraw', {});
-                  engine.poke();
-                })
-              }
-              className="btn btn-quiet"
-            >
-              سحب الحالي
-            </button>
-          )}
-        </div>
-      </form>
-    </section>
-  );
-}
-
-function Members({ onProfile, paused }: { onProfile: (person: Person) => void; paused: boolean }) {
-  const [search, setSearch] = useState('');
-  const [people, setPeople] = useState<Person[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (paused) return;
-    let current = true;
-    const timer = setTimeout(async () => {
-      try {
-        const found = await get<{ people: Person[] }>(`members?q=${encodeURIComponent(search)}`);
-        if (current) setPeople(found.people);
-        if (current) setError(null);
-      } catch (cause) {
-        if (current) setError(errorText(cause));
-      }
-    }, 250);
-    return () => {
-      current = false;
-      clearTimeout(timer);
-    };
-  }, [search, paused]);
-
-  return (
-    <section>
-      <Heading>الأعضاء والنقاط</Heading>
-      <p className="px-2 pb-2 text-sm leading-relaxed text-soft">افتح ملف العضو لتعديل نقاطه أو رتبته.</p>
-      <div className="relative mb-2">
-        <Search aria-hidden="true" className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-dim" />
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="ابحث عن عضو" aria-label="بحث عن عضو" className="field !ps-9" />
-      </div>
-      <ErrorLine>{error}</ErrorLine>
-      {people?.length === 0 && <EmptyNote>لا عضو بهذا الاسم.</EmptyNote>}
-      <ul>{people?.map((person) => <PersonRow key={person.id} person={person} onOpen={onProfile} />)}</ul>
-    </section>
   );
 }
