@@ -1,9 +1,11 @@
 import { sql } from 'drizzle-orm';
 import { query } from '../../db/index.js';
 import { hasBanned, termKey } from '../../shared/filter.js';
-import { canManageMembers, TERM_MAX, TERMS_LIMIT } from '../../shared/rules.js';
+import { TERM_MAX, TERMS_LIMIT } from '../../shared/rules.js';
+import { note } from './audit.js';
 import { cleanText, json, Refusal } from './http.js';
 import type { PersonRow } from './identity.js';
+import { demand } from './policy.js';
 
 export async function isBanned(text: string): Promise<boolean> {
   if (!text) return false;
@@ -17,18 +19,14 @@ export async function allowed(text: string): Promise<string> {
   return text;
 }
 
-function assertOwner(me: PersonRow) {
-  if (!canManageMembers(me.role)) throw new Refusal(422, 'owner_only');
-}
-
 export async function readTerms(me: PersonRow): Promise<Response> {
-  assertOwner(me);
+  demand(me, 'terms');
   const rows = await query<{ term: string }>(sql`select term from banned_terms order by created_at desc, term`);
   return json({ terms: rows.map((row) => row.term) });
 }
 
 export async function addTerms(me: PersonRow, body: Record<string, unknown>): Promise<Response> {
-  assertOwner(me);
+  demand(me, 'terms');
   if (!Array.isArray(body.terms) || body.terms.length > 100) throw new Refusal(400, 'bad_request');
   const terms = body.terms
     .map((term) => cleanText(term, TERM_MAX))
@@ -41,11 +39,14 @@ export async function addTerms(me: PersonRow, body: Record<string, unknown>): Pr
     insert into banned_terms (key, term)
     select key, term from jsonb_to_recordset(${JSON.stringify(terms)}::jsonb) as t(key text, term text)
     on conflict do nothing`);
+  await note(me, 'terms', { note: `+ ${terms.map(({ term }) => term).join('، ')}`.slice(0, 300) });
   return readTerms(me);
 }
 
 export async function removeTerm(me: PersonRow, body: Record<string, unknown>): Promise<Response> {
-  assertOwner(me);
-  await query(sql`delete from banned_terms where key = ${termKey(cleanText(body.term, TERM_MAX))}`);
+  demand(me, 'terms');
+  const term = cleanText(body.term, TERM_MAX);
+  await query(sql`delete from banned_terms where key = ${termKey(term)}`);
+  await note(me, 'terms', { note: `- ${term}` });
   return readTerms(me);
 }

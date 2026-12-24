@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ImagePlus, Mic, SendHorizontal, Smile, Trash2, Video } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ImagePlus, Mic, SendHorizontal, Smile, Trash2, Video, X } from 'lucide-react';
 import { MEDIA_TYPES, TEXT_MAX } from '../../shared/rules';
 import { foldArabic } from '../../shared/rooms';
 import type { MessageKind, Person } from '../../shared/types';
@@ -9,6 +9,10 @@ import { hush } from '../lib/radio';
 import { checkFile, prepareImage, RECORDING_MAX_SECONDS, startRecording, type Recording } from '../lib/media';
 import { LevelStar } from '../ui/LevelStar';
 import { EmojiPicker } from './EmojiPicker';
+import { Switch } from '../ui/Switch';
+import { Name } from '../ui/PersonName';
+
+type FileKind = Exclude<MessageKind, 'text'>;
 
 interface Props {
   placeholder: string;
@@ -20,16 +24,24 @@ interface Props {
   people?: Person[];
   /** A name to call, chosen on a message. A new key adds it again. */
   mention?: { key: number; name: string } | null;
-  /** The far end of the row: the radio in rooms. */
-  end?: ReactNode;
   /** What may be sent besides text and emoji. */
   media?: {
-    attach: ('image' | 'video')[];
-    voice: boolean;
-    onFile: (file: Blob, kind: Exclude<MessageKind, 'text'>) => void;
-    /** Keeps the picture and video buttons in place but explains instead of opening files. */
-    onLocked?: () => void;
+    /** The kinds with a button here. */
+    shown: FileKind[];
+    /** The kinds this person may send now. A button for any other explains instead of opening. */
+    allowed: FileKind[];
+    /** One button for pictures and videos together. */
+    joined?: boolean;
+    /** Asks before sending whether a picture or video opens only once. */
+    once?: boolean;
+    onFile: (file: Blob, kind: FileKind, once: boolean) => void;
+    onLocked: (kind: FileKind) => void;
   };
+}
+
+interface Chosen {
+  file: Blob;
+  kind: FileKind;
 }
 
 const ATTACH = {
@@ -41,11 +53,12 @@ const ATTACH = {
 const CALL = /(?:^|\s)@([^\s@]*(?: [^\s@]+)?)$/u;
 const CALLS_SHOWN = 4;
 
-export function Composer({ placeholder, onText, returned, onReturned, people, mention, end, media }: Props) {
+export function Composer({ placeholder, onText, returned, onReturned, people, mention, media }: Props) {
   const [draft, setDraft] = useState('');
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [recording, setRecording] = useState(false);
+  const [chosen, setChosen] = useState<Chosen | null>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const [caret, setCaret] = useState(0);
@@ -118,14 +131,30 @@ export function Composer({ placeholder, onText, returned, onReturned, people, me
     setError(null);
     try {
       const ready = file.type.startsWith('image/') ? await prepareImage(file) : file;
-      media.onFile(ready, checkFile(ready));
+      const kind = checkFile(ready);
+      if (!media.allowed.includes(kind)) return media.onLocked(kind);
+      if (media.once) setChosen({ file: ready, kind });
+      else media.onFile(ready, kind, false);
     } catch (cause) {
       setError(errorText(cause));
     }
   }
 
+  const pictures = (['image', 'video'] as const).filter((kind) => media?.shown.includes(kind));
+  const attachButtons = media?.joined && pictures.length > 1 ? [pictures] : pictures.map((kind) => [kind]);
+
   return (
     <div className="relative shrink-0 border-t border-line bg-deep">
+      {chosen && media && (
+        <Preview
+          chosen={chosen}
+          onCancel={() => setChosen(null)}
+          onSend={(once) => {
+            media.onFile(chosen.file, chosen.kind, once);
+            setChosen(null);
+          }}
+        />
+      )}
       {matches.length > 0 && (
         <ul aria-label="منشن" className="flex gap-1 overflow-x-auto border-b border-line px-2 py-1.5 [scrollbar-width:none]">
           {matches.map((person) => (
@@ -133,28 +162,36 @@ export function Composer({ placeholder, onText, returned, onReturned, people, me
               {/* Keeps the focus, and so the phone keyboard, in the writing box. */}
               <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => call(person.name)} className="flex min-h-9 items-center gap-1.5 rounded-full bg-raise pe-3 ps-1.5 text-sm">
                 <LevelStar person={person} className="size-6" />
-                <bdi className="max-w-32 truncate">{person.name}</bdi>
+                <Name className="name-line max-w-32">{person.name}</Name>
               </button>
             </li>
           ))}
         </ul>
       )}
-      {emojiOpen && !recording && <EmojiPicker onPick={insert} />}
+      {emojiOpen && !recording && (
+        <EmojiPicker
+          onPick={insert}
+          onSticker={(emoji) => {
+            onText(emoji);
+            setEmojiOpen(false);
+          }}
+        />
+      )}
       {error && (
         <p role="alert" className="px-4 pt-2 text-sm text-rose">
           {error}
         </p>
       )}
-      <div className="p-2">
+      <div className="p-1.5">
         {recording && media ? (
           <Recorder
             onClose={() => setRecording(false)}
             onError={setError}
-            onDone={(audio) => media.onFile(audio, 'audio')}
+            onDone={(audio) => media.onFile(audio, 'audio', false)}
           />
         ) : (
           <form onSubmit={submit} className="flex items-end gap-0.5 sm:gap-1.5">
-            <button type="submit" aria-label="إرسال" disabled={!writing} className="btn btn-main !size-11 shrink-0 !rounded-full !p-0">
+            <button type="submit" aria-label="إرسال" disabled={!writing} className="btn btn-main !size-10 shrink-0 !rounded-full !p-0">
               <SendHorizontal className="size-5 -scale-x-100" />
             </button>
             <button
@@ -171,35 +208,37 @@ export function Composer({ placeholder, onText, returned, onReturned, people, me
             </button>
             {/* These give their place to the text while it is being written. */}
             {!writing &&
-              media?.attach.map((kind) => {
-                const { icon: Icon, label } = ATTACH[kind];
+              attachButtons.map((kinds) => {
+                const { icon: Icon, label } = kinds.length > 1 ? { icon: ImagePlus, label: 'إرسال صورة أو فيديو' } : ATTACH[kinds[0]];
+                const open = kinds.filter((kind) => media!.allowed.includes(kind));
                 return (
                   <button
-                    key={kind}
+                    key={kinds[0]}
                     type="button"
                     aria-label={label}
                     onClick={() => {
-                      if (media.onLocked) return media.onLocked();
+                      if (open.length === 0) return media!.onLocked(kinds[0]);
                       const input = picker.current;
                       if (!input) return;
-                      input.accept = MEDIA_TYPES[kind].join(',');
+                      input.accept = open.flatMap((kind) => MEDIA_TYPES[kind]).join(',');
                       input.click();
                     }}
-                    className="icon-btn !w-9 sm:!w-10"
+                    className={`icon-btn !w-9 sm:!w-10 ${open.length === 0 ? 'opacity-50' : ''}`}
                   >
                     <Icon className="size-6" />
                   </button>
                 );
               })}
-            {!writing && media?.voice && (
+            {!writing && media?.shown.includes('audio') && (
               <button
                 type="button"
                 aria-label="تسجيل رسالة صوتية"
                 onClick={() => {
+                  if (!media.allowed.includes('audio')) return media.onLocked('audio');
                   setError(null);
                   setRecording(true);
                 }}
-                className="icon-btn !w-9 sm:!w-10"
+                className={`icon-btn !w-9 sm:!w-10 ${media.allowed.includes('audio') ? '' : 'opacity-50'}`}
               >
                 <Mic className="size-6" />
               </button>
@@ -223,9 +262,8 @@ export function Composer({ placeholder, onText, returned, onReturned, people, me
                 // isComposing: Enter then confirms a keyboard suggestion.
                 if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) submit(event);
               }}
-              className="field min-h-11 min-w-0 flex-1 resize-none !rounded-2xl"
+              className="field min-h-10 min-w-0 flex-1 resize-none !rounded-2xl placeholder:truncate"
             />
-            {end}
             <input
               ref={picker}
               type="file"
@@ -239,6 +277,34 @@ export function Composer({ placeholder, onText, returned, onReturned, people, me
         )}
       </div>
     </div>
+  );
+}
+
+/** The picture or video about to be sent, and the choice to let it open only once. */
+function Preview({ chosen: { file, kind }, onSend, onCancel }: { chosen: Chosen; onSend: (once: boolean) => void; onCancel: () => void }) {
+  const [once, setOnce] = useState(false);
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    const created = URL.createObjectURL(file);
+    setUrl(created);
+    return () => URL.revokeObjectURL(created);
+  }, [file]);
+  return (
+    <section aria-label="قبل الإرسال" className="border-b border-line px-3 pb-2 pt-1">
+      <div className="flex items-start gap-3">
+        <div className="pt-2">
+          {kind === 'video' ? <video src={url} muted playsInline className="size-16 rounded-lg bg-night object-cover" /> : <img src={url} alt="الصورة المختارة" className="size-16 rounded-lg object-cover" />}
+        </div>
+        <div className="min-w-0 flex-1">
+          <Switch small label="عرض لمرة واحدة" hint="يُفتح مرة ثم يُحذف. نصعّب تصوير الشاشة، ولا نستطيع منعه تماماً." on={once} onChange={setOnce} />
+        </div>
+        <button type="button" onClick={onCancel} aria-label="إلغاء الملف" className="icon-btn !size-9"><X className="size-5" /></button>
+      </div>
+      <button type="button" onClick={() => onSend(once)} className="btn btn-main mt-2 w-full">
+        <SendHorizontal className="size-5 -scale-x-100" />
+        إرسال {kind === 'video' ? 'الفيديو' : 'الصورة'}
+      </button>
+    </section>
   );
 }
 
@@ -304,7 +370,7 @@ function Recorder({ onDone, onClose, onError }: { onDone: (audio: Blob) => void;
           </span>
         )}
       </p>
-      <button type="button" aria-label="إرسال التسجيل" disabled={!started} onClick={() => void finish()} className="btn btn-main !size-11 !rounded-full !p-0">
+      <button type="button" aria-label="إرسال التسجيل" disabled={!started} onClick={() => void finish()} className="btn btn-main !size-10 !rounded-full !p-0">
         <SendHorizontal className="size-5 -scale-x-100" />
       </button>
     </div>

@@ -1,27 +1,29 @@
 import { useState } from 'react';
 import { ArrowRight, Ban, EllipsisVertical, Flag, ImageOff, Trash2, UserRound, X } from 'lucide-react';
+import { can } from '../../shared/permissions';
 import { ROLE_LABELS } from '../../shared/rules';
 import type { DmBlock, Me, MediaBlock, Person } from '../../shared/types';
 import { post } from '../lib/api';
+import { display } from '../lib/display';
 import type { ChatEngine, ChatState } from '../lib/engine';
+import { lockedText, sendable } from '../lib/sending';
 import { ConfirmDialog, useAction } from '../ui/Dialog';
 import { LevelStar } from '../ui/LevelStar';
-import { AwardIcons, PersonName, RoomBadge, TitleBadge } from '../ui/PersonName';
+import { AwardIcons, Name, PersonName, RoomBadge, TitleBadge } from '../ui/PersonName';
 import { Composer } from './Composer';
-import { GuestMediaDialog } from './GuestMediaDialog';
 import { MessageList } from './MessageList';
+import { presenceText } from './Directory';
 import { ReportDialog } from './ReportDialog';
 
 const BLOCKED: Record<Exclude<DmBlock, null>, string> = {
   ignoredByMe: 'أنت تتجاهل هذا الشخص، فلا تصل الرسائل بينكما.',
   closedByMe: 'الخاص مغلق عندك، فلا ترسل ولا تستقبل رسائل خاصة.',
   unavailable: 'هذا الشخص لا يستقبل رسائل خاصة الآن.',
+  notAllowed: 'الكتابة في الخاص متوقفة لرتبتك الآن.',
 };
 
-function mediaNote(block: MediaBlock, me: Me): string | null {
-  if (block === 'guest') {
-    return me.role === 'guest' ? null : 'المحادثة مع زائر: كتابة وصوت فقط.';
-  }
+function mediaNote(block: MediaBlock): string | null {
+  if (block === 'guest') return 'هذا الزائر لا يستقبل الصور والفيديو. الكتابة والصوت فقط.';
   if (block === 'disabledByMe') return 'عطّلت الوسائط في الخاص. الكتابة فقط.';
   if (block === 'disabledByThem') return 'الطرف الآخر عطّل الوسائط. الكتابة فقط.';
   return null;
@@ -43,7 +45,7 @@ export function Conversation({ engine, state, me, person: opened, onBack, onProf
   const { thread } = state;
   const person = thread?.person ?? opened;
   const [menuOpen, setMenuOpen] = useState(false);
-  const [asking, setAsking] = useState<'clear' | 'ignore' | 'report' | 'signUp' | null>(null);
+  const [asking, setAsking] = useState<'clear' | 'ignore' | 'report' | null>(null);
   const { busy, error, run } = useAction();
 
   const actions = [
@@ -76,17 +78,19 @@ export function Conversation({ engine, state, me, person: opened, onBack, onProf
       engine.reload();
     });
 
-  const guest = me.role === 'guest';
-  const note = thread && mediaNote(thread.mediaBlock, me);
+  const note = thread && mediaNote(thread.mediaBlock);
+  const { shown, allowed } = sendable(me, 'private');
+  // What the other side turned off has no button at all.
+  const open = (kind: (typeof shown)[number]) => thread !== null && (thread.mediaBlock === null || (thread.mediaBlock === 'guest' && kind === 'audio'));
 
   return (
     <section aria-label={`محادثة خاصة مع ${person.name}`} className="flex h-full min-h-0 flex-col">
-      <header className="relative flex items-center gap-2 border-b border-line bg-deep px-2 py-1.5">
+      <header className="relative flex items-center gap-2 border-b border-line bg-deep px-2 py-1">
         <button type="button" onClick={onBack} aria-label="رجوع إلى المحادثات" className="icon-btn">
           <ArrowRight className="size-5" />
         </button>
         <button type="button" onClick={() => onProfile(person)} className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg text-start">
-          <LevelStar person={person} online={person.online} className="size-9" />
+          <LevelStar person={person} online={person.online} className="size-8" />
           <span className="min-w-0">
             <span className="flex min-w-0 items-center gap-1.5">
               <PersonName person={person} className="font-bold" />
@@ -94,7 +98,7 @@ export function Conversation({ engine, state, me, person: opened, onBack, onProf
             </span>
             <span className="flex items-center gap-2 text-xs text-soft">
               <span className="truncate">
-                {ROLE_LABELS[person.role]} · {person.online ? 'متصل الآن' : 'غير متصل'}
+                {ROLE_LABELS[person.role]} · {presenceText(person)}
               </span>
               <TitleBadge person={person} />
               <RoomBadge person={person} />
@@ -126,7 +130,7 @@ export function Conversation({ engine, state, me, person: opened, onBack, onProf
                       setMenuOpen(false);
                       void act();
                     }}
-                    className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-start hover:bg-panel ${danger ? 'text-rose' : ''}`}
+                    className={`flex min-h-9 w-full items-center gap-3 rounded-lg px-3 text-start hover:bg-panel ${danger ? 'text-rose' : ''}`}
                   >
                     <Icon aria-hidden="true" className="size-4.5 shrink-0" />
                     {label}
@@ -146,14 +150,17 @@ export function Conversation({ engine, state, me, person: opened, onBack, onProf
         messages={thread?.messages ?? []}
         outgoing={state.outgoing.filter((item) => item.message.recipientId === opened.id)}
         ready={thread !== null}
-        empty="لا رسائل بينكما بعد. لا يرى هذه المحادثة غيركما."
+        empty="لا رسائل بينكما بعد. محادثة لكما وحدكما، ويمكن لمالك الموقع مراجعتها لمنع الإساءة."
         isPrivate
+        readAt={thread?.readAt}
+        system={state.system?.peerId === opened.id ? state.system : null}
         onPerson={onProfile}
+        onSignUp={onSignUp}
       />
 
       {thread?.block ? (
         <div className="border-t border-line bg-deep p-4 text-sm text-soft">
-          <p>{BLOCKED[thread.block]}</p>
+          <p>{thread.block === 'notAllowed' && me.role === 'guest' ? display().guestMessage : BLOCKED[thread.block]}</p>
           {thread.block === 'closedByMe' && (
             <button type="button" disabled={busy} onClick={() => run(() => engine.saveSettings({ dmClosed: false }))} className="btn btn-quiet mt-3 w-full">
               فتح الخاص
@@ -178,7 +185,7 @@ export function Conversation({ engine, state, me, person: opened, onBack, onProf
       ) : thread?.request ? (
         <div className="border-t border-line bg-deep p-4">
           <p className="leading-relaxed">
-            <bdi className="font-bold">{person.name}</bdi> يطلب التحدث معك في الخاص.
+            <Name className="font-bold">{person.name}</Name> يريد التحدث معك.
           </p>
           <div className="mt-3 flex gap-2">
             <button type="button" disabled={busy} onClick={() => answer(true)} className="btn btn-main flex-1">قبول</button>
@@ -198,10 +205,11 @@ export function Conversation({ engine, state, me, person: opened, onBack, onProf
             returned={state.returned?.peerId === opened.id ? state.returned : null}
             onReturned={engine.takeReturned}
             media={{
-              attach: guest || (thread && thread.mediaBlock === null) ? ['image', 'video'] : [],
-              voice: thread !== null && (thread.mediaBlock === null || thread.mediaBlock === 'guest'),
-              onLocked: guest ? () => setAsking('signUp') : undefined,
-              onFile: (file, kind) => engine.send(opened.id, { file, kind }),
+              shown: shown.filter(open),
+              allowed: allowed.filter(open),
+              once: can(me, 'viewOnce'),
+              onLocked: () => engine.tell(opened.id, lockedText(me, 'private')),
+              onFile: (file, kind, once) => engine.send(opened.id, { file, kind, once }),
             }}
           />
         </>
@@ -220,7 +228,6 @@ export function Conversation({ engine, state, me, person: opened, onBack, onProf
         />
       )}
       {asking === 'report' && <ReportDialog person={person} onClose={() => setAsking(null)} />}
-      {asking === 'signUp' && <GuestMediaDialog onSignUp={onSignUp} onClose={() => setAsking(null)} />}
       {asking === 'ignore' && <IgnoreDialog engine={engine} person={person} onClose={() => setAsking(null)} onDone={onBack} />}
     </section>
   );
@@ -229,8 +236,8 @@ export function Conversation({ engine, state, me, person: opened, onBack, onProf
 export function IgnoreDialog({ engine, person, onClose, onDone }: { engine: ChatEngine; person: Person; onClose: () => void; onDone?: () => void }) {
   return (
     <ConfirmDialog
-      title={`تجاهل ${person.name}`}
-      text="تختفي رسائله من الغرف عندك، ولا يستطيع مراسلتك، ويُزال من أصدقائك. لا يصله إشعار بذلك، ويمكنك التراجع من الإعدادات."
+      title="تجاهل المستخدم"
+      text={`تختفي رسائل ${person.name} من الغرف عندك، ولا يستطيع مراسلتك، ويُزال من أصدقائك. لا يصله إشعار بذلك، ويمكنك التراجع من الإعدادات.`}
       action="تجاهل"
       onConfirm={async () => {
         await post('ignored', { person: person.id, on: true });

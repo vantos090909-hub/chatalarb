@@ -3,10 +3,13 @@ import { sql } from 'drizzle-orm';
 import { query } from '../../db/index.js';
 import { foldArabic } from '../../shared/rooms.js';
 import { countryName } from '../../shared/countries.js';
-import { NAME_MAX, NEW_MEMBER_POINTS, PLAIN_NAME } from '../../shared/rules.js';
-import type { Award, Gender, Role, Title } from '../../shared/types.js';
+import { AGE_MAX, AGE_MIN, fitName, NAME_MAX, NEW_MEMBER_POINTS, OWNER_ACCOUNT, OWNER_NAME, OWNER_POINTS, PLAIN_NAME, RELATIONS } from '../../shared/rules.js';
+import type { Ability, Policy } from '../../shared/permissions.js';
+import type { Award, Frame, Gender, Relation, Role, Title } from '../../shared/types.js';
+import { assertNotBanned } from './bans.js';
 import { closeExpired } from './economy.js';
 import { Refusal } from './http.js';
+import { abilities, currentPolicy } from './policy.js';
 import { isBanned } from './terms.js';
 
 export interface PersonRow {
@@ -33,7 +36,20 @@ export interface PersonRow {
   avatar_media_id: string | null;
   song_media_id: string | null;
   story_media_id: string | null;
+  frame: Frame | null;
+  last_ip: string | null;
+  account_no: number;
+  birth_year: number | null;
+  relation: Relation | null;
+  rentals: { roomId: string; endsAt: string }[];
+  registered: boolean;
+  /** The owner's permission matrix, and what it lets this person do. */
+  policy: Policy;
+  can: Ability[];
 }
+
+/** A row as the database has it, before the matrix is applied. */
+type Row = Omit<PersonRow, 'policy' | 'can'>;
 
 interface AuthUser {
   id: string;
@@ -47,8 +63,10 @@ const COLUMNS = sql.raw(
    case when title_expires_at <= now() then null else title end as title, title_expires_at, to_json(awards) as awards,
    (select coalesce(json_agg(r.room_id), '[]') from room_rentals r
      where r.tenant_id = people.id and r.ends_at > now()) as "adminOf",
+   (select coalesce(json_agg(json_build_object('roomId', r.room_id, 'endsAt', r.ends_at)), '[]') from room_rentals r
+     where r.tenant_id = people.id and r.ends_at > now()) as rentals, guest_token_hash is null as registered,
    name, points, dm_closed, block_media, hide_friends, sound_on, name_color, text_color, country,
-   avatar_media_id, song_media_id, story_media_id`
+   avatar_media_id, song_media_id, story_media_id, frame, last_ip, account_no, birth_year, relation`
 );
 const VERIFIED_FOR_MS = 5 * 60_000;
 // Only saves repeat calls to Supabase Auth; losing it costs one extra request.
@@ -90,22 +108,52 @@ async function verify(token: string): Promise<AuthUser> {
   return user;
 }
 
-/** The owner is whoever signs in with the confirmed address in CHAT_OWNER_EMAIL, and nobody else. */
-function isOwner(user: AuthUser): boolean {
-  const owner = Netlify.env.get('CHAT_OWNER_EMAIL')?.trim().toLowerCase();
-  return Boolean(owner && user.email_confirmed_at && user.email?.toLowerCase() === owner);
+/** Which account is the owner's. `source` stands for the address in CHAT_OWNER_EMAIL that it was matched by. */
+interface OwnerAccount {
+  id: string;
+  source: string;
+  /** The owner uses another address now, so that one opens nothing. */
+  moved: boolean;
+}
+
+/**
+ * The owner is whoever first signs in with the confirmed address in CHAT_OWNER_EMAIL, and nobody else. From then on
+ * the account itself counts, so the owner may change its address. Setting another address there starts over.
+ */
+async function isOwner(user: AuthUser, role?: Role): Promise<boolean> {
+  const address = Netlify.env.get('CHAT_OWNER_EMAIL')?.trim().toLowerCase();
+  if (!address || !user.email_confirmed_at) return false;
+  const matches = user.email?.toLowerCase() === address;
+  // Spares everyone else a query on every request.
+  if (!matches && role !== 'owner') return false;
+
+  const source = hash(address);
+  const [row] = await query<{ value: OwnerAccount }>(sql`select value from app_settings where key = 'owner'`);
+  const known = row?.value.source === source ? row.value : null;
+  const mine = known?.id === user.id;
+  if (!mine && (!matches || known?.moved)) return false;
+  if (!mine || known.moved === matches) {
+    const account: OwnerAccount = { id: user.id, source, moved: !matches };
+    await query(sql`
+      insert into app_settings (key, value) values ('owner', ${JSON.stringify(account)}::jsonb)
+      on conflict (key) do update set value = excluded.value, changed_at = now()`);
+  }
+  return true;
 }
 
 export function cleanName(value: unknown): string {
   if (typeof value !== 'string') return '';
-  return value
-    .normalize('NFC')
-    .replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, NAME_MAX)
-    .trim();
+  return fitName(
+    value
+      .normalize('NFC')
+      .replace(/[\u0000-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  ).trim();
 }
+
+/** Whether a folded name is the owner's, so nobody can pose as them, even before they first sign in. */
+export const isOwnerName = (key: string): boolean => key === foldArabic(OWNER_NAME);
 
 /** A known country code, or null. */
 export const cleanCountry = (value: unknown): string | null =>
@@ -113,8 +161,18 @@ export const cleanCountry = (value: unknown): string | null =>
 
 export const cleanGender = (value: unknown): Gender => (value === 'male' || value === 'female' ? value : null);
 
+/** A year of birth from an age in years, or null. */
+export function birthYear(age: unknown): number | null {
+  const years = Number(age);
+  return age != null && Number.isInteger(years) && years >= AGE_MIN && years <= AGE_MAX ? new Date().getFullYear() - years : null;
+}
+export const ageOf = (year: number | null): number | null => year && new Date().getFullYear() - year;
+
+export const cleanRelation = (value: unknown): Relation | null =>
+  typeof value === 'string' && Object.hasOwn(RELATIONS, value) ? (value as Relation) : null;
+
 /** Member names are unique, so a taken name gets a number after it. */
-async function createMember(user: AuthUser, token: string): Promise<PersonRow> {
+async function createMember(user: AuthUser, token: string): Promise<Row> {
   const { origin, key } = supabase();
   // Accounts opened before the chat had its own records keep the name and standing they had.
   const previous = await fetch(`${origin}/rest/v1/profiles?id=eq.${user.id}&select=username,role,points`, {
@@ -126,14 +184,15 @@ async function createMember(user: AuthUser, token: string): Promise<PersonRow> {
   const meta = user.user_metadata ?? {};
   const chosen =
     cleanName(previous?.username) || cleanName(meta.username) || cleanName(meta.full_name) || cleanName(meta.name);
-  const wanted = chosen && !(await isBanned(chosen)) ? chosen : 'عضو';
+  const free = chosen && !isOwnerName(foldArabic(chosen)) && !(await isBanned(chosen));
+  const wanted = (await isOwner(user)) ? OWNER_NAME : free ? chosen : 'عضو';
   const role: Role = previous?.role === 'vip' || previous?.role === 'admin' ? previous.role : 'member';
   const points = Math.max(NEW_MEMBER_POINTS, previous?.points ?? 0);
 
   for (let attempt = 0; attempt < 6; attempt++) {
     const suffix = attempt === 0 ? '' : ` ${Math.floor(10 ** (attempt + 1) * (1 + Math.random() * 8))}`;
-    const name = wanted.slice(0, NAME_MAX - suffix.length) + suffix;
-    const [row] = await query<PersonRow>(sql`
+    const name = suffix ? [...wanted].slice(0, NAME_MAX - suffix.length).join('') + suffix : wanted;
+    const [row] = await query<Row>(sql`
       with created as (
         insert into people (id, role, name, name_key, points, country, gender)
         values (${user.id}::uuid, ${role}, ${name}, ${foldArabic(name)}, ${points}, ${cleanCountry(meta.country)},
@@ -146,15 +205,15 @@ async function createMember(user: AuthUser, token: string): Promise<PersonRow> {
       select * from created`);
     if (row) return row;
     // Another request may have created this member a moment ago.
-    const [existing] = await query<PersonRow>(sql`select ${COLUMNS} from people where id = ${user.id}::uuid`);
+    const [existing] = await query<Row>(sql`select ${COLUMNS} from people where id = ${user.id}::uuid`);
     if (existing) return existing;
   }
   throw new Refusal(409, 'name_taken');
 }
 
-async function member(token: string): Promise<PersonRow> {
+async function member(token: string): Promise<Row> {
   const user = await verify(token);
-  const [found] = await query<PersonRow>(sql`select ${COLUMNS} from people where id = ${user.id}::uuid`);
+  const [found] = await query<Row>(sql`select ${COLUMNS} from people where id = ${user.id}::uuid`);
   const person = found ?? (await createMember(user, token));
 
   const over = (end: string | Date | null) => end !== null && new Date(end).getTime() <= Date.now();
@@ -164,17 +223,39 @@ async function member(token: string): Promise<PersonRow> {
     if (over(person.title_expires_at)) person.title_expires_at = null;
   }
 
-  const owner = isOwner(user);
-  if (owner === (person.role === 'owner')) return person;
+  const owner = await isOwner(user, person.role);
+  if (owner === (person.role === 'owner') && (!owner || (person.points === OWNER_POINTS && person.account_no === OWNER_ACCOUNT))) return person;
   const role: Role = owner ? 'owner' : 'member';
-  await query(sql`update people set role = ${role}, role_expires_at = null where id = ${person.id}::uuid`);
-  return { ...person, role, role_expires_at: null };
+  const points = owner ? OWNER_POINTS : NEW_MEMBER_POINTS;
+  // An owner who registered again under the same address takes the number and the name over from the account before.
+  const [before] = !owner ? [] : await query<{ name: string; name_key: string }>(sql`
+    with old as (
+      select id, name, name_key, left(md5(random()::text), 8) as tag from people where account_no = ${OWNER_ACCOUNT}::int and id <> ${person.id}::uuid for update
+    )
+    update people set role = 'member', role_expires_at = null, points = ${NEW_MEMBER_POINTS}::int, account_no = nextval('account_numbers'),
+      name = 'عضو ' || old.tag, name_key = 'عضو ' || old.tag
+    from old where people.id = old.id returning old.name, old.name_key`);
+  const name = before && !isOwnerName(foldArabic(person.name)) ? before : null;
+  const accountNo = owner ? OWNER_ACCOUNT : person.account_no;
+  await query(sql`update people set role = ${role}, role_expires_at = null, points = ${points}::int, account_no = ${accountNo}::int,
+    name = coalesce(${name?.name ?? null}, name), name_key = coalesce(${name?.name_key ?? null}, name_key) where id = ${person.id}::uuid`);
+  return { ...person, role, role_expires_at: null, points, account_no: accountNo, name: name?.name ?? person.name };
 }
 
-export async function identify(req: Request): Promise<PersonRow> {
+/** Who is asking. Refuses the banned, and remembers the address so the owner can ban it. */
+export async function identify(req: Request, ip: string | null): Promise<PersonRow> {
+  const [row, policy] = await Promise.all([whoAsks(req), currentPolicy()]);
+  const person = { ...row, policy, can: abilities(row, policy) };
+  if (person.role === 'owner') return person;
+  await assertNotBanned(ip, person);
+  if (ip && person.last_ip !== ip) await query(sql`update people set last_ip = ${ip} where id = ${person.id}::uuid`);
+  return person;
+}
+
+async function whoAsks(req: Request): Promise<Row> {
   const guestToken = req.headers.get('x-guest-token');
   if (guestToken) {
-    const [guest] = await query<PersonRow>(
+    const [guest] = await query<Row>(
       sql`select ${COLUMNS} from people where guest_token_hash = ${hash(guestToken)}`
     );
     if (!guest) throw new Refusal(401, 'guest_expired');
@@ -185,16 +266,22 @@ export async function identify(req: Request): Promise<PersonRow> {
   return member(token);
 }
 
-export async function createGuest({ name: requestedName, country, gender }: Record<string, unknown>): Promise<{ token: string; name: string }> {
+export async function createGuest(
+  { name: requestedName, country, gender }: Record<string, unknown>,
+  ip: string | null
+): Promise<{ token: string; name: string }> {
+  await assertNotBanned(ip, null);
+  if (!(await currentPolicy()).features.guests) throw new Refusal(422, 'guests_closed');
   const name = cleanName(requestedName) || `زائر ${Math.floor(100 + Math.random() * 9900)}`;
   const key = foldArabic(name);
   if (!key) throw new Refusal(400, 'bad_name');
   if (!PLAIN_NAME.test(name)) throw new Refusal(422, 'guest_plain_name');
   if (await isBanned(name)) throw new Refusal(422, 'name_banned');
+  if (isOwnerName(key)) throw new Refusal(409, 'name_taken');
   const token = randomBytes(32).toString('base64url');
   const created = await query(sql`
-    insert into people (id, role, name, name_key, points, guest_token_hash, country, gender)
-    select ${randomUUID()}::uuid, 'guest', ${name}, ${key}, 0, ${hash(token)}, ${cleanCountry(country)}, ${cleanGender(gender)}
+    insert into people (id, role, name, name_key, points, guest_token_hash, country, gender, last_ip)
+    select ${randomUUID()}::uuid, 'guest', ${name}, ${key}, 0, ${hash(token)}, ${cleanCountry(country)}, ${cleanGender(gender)}, ${ip}
     where not exists (select 1 from people where name_key = ${key} and role <> 'guest')
     returning id`);
   if (created.length === 0) throw new Refusal(409, 'name_taken');

@@ -10,9 +10,22 @@
   }
 }
 
+/* No room for anything but the text being written: a phone on its side with the keyboard open. */
+@custom-variant tiny {
+  @media (max-height: 14rem) {
+    @slot;
+  }
+}
+
 @theme {
-  --font-sans: "IBM Plex Sans Arabic", "Segoe UI", Tahoma, sans-serif;
-  --font-kufi: "Reem Kufi Variable", "IBM Plex Sans Arabic", sans-serif;
+  /* Names, messages, menus and profiles: the font the reader chose. */
+  --font-sans: var(--text-font), "Noto Naskh Arabic", "Cairo", Tahoma, sans-serif;
+  /* Buttons, tabs and the finest print. */
+  --font-ui: var(--control-font), "Noto Naskh Arabic", "Segoe UI", Tahoma, sans-serif;
+  /* Has every Arabic ornament and mark, so no letter of a decorated name falls to another font and breaks off. */
+  --font-naskh: "Noto Naskh Arabic", "Cairo", serif;
+  /* The site name only. */
+  --font-kufi: "Reem Kufi Variable", "Cairo", sans-serif;
 
   --color-night: #0a1519;
   --color-deep: #0e1d22;
@@ -27,6 +40,10 @@
   --color-teal: #4cc7b8;
   --color-teal-deep: #124a48;
   --color-rose: #f29a8f;
+
+  /* The page is drawn small on phones; these keep the finest print readable there. */
+  --text-xs: max(0.75rem, 11px);
+  --text-tiny: max(0.7rem, 10.5px);
 
   --animate-rise: rise 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-enter: enter 0.5s cubic-bezier(0.2, 0.9, 0.2, 1) both;
@@ -48,8 +65,37 @@
 
 :root {
   color-scheme: dark;
+  --text-font: "Noto Naskh Arabic";
+  --control-font: "Cairo";
+  &[data-font="amiri"] {
+    --text-font: "Amiri";
+  }
+  &[data-font="tajawal"] {
+    --text-font: "Tajawal";
+    --control-font: "Tajawal";
+  }
+  &[data-font="cairo"] {
+    --text-font: "Cairo";
+  }
   /* Eight-pointed star lattice: the motif behind the level badges, tiled. */
   --lattice: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='96' fill='none' stroke='%234cc7b8'%3E%3Cpath d='M48 14 58 24h14v14l10 10-10 10v14H58L48 82 38 72H24V58L14 48l10-10V24h14zM48 0v14M48 82v14M0 48h14M82 48h14M0 0l24 24M96 0 72 24M0 96l24-24M96 96 72 72'/%3E%3C/svg%3E");
+}
+
+/* Every size in the page is in rem, so this one value sets how compact it all is. */
+html {
+  --page: 87.5%;
+  font-size: var(--page);
+  &[data-size="normal"] {
+    font-size: calc(var(--page) + 9.375%);
+  }
+  &[data-size="large"] {
+    font-size: calc(var(--page) + 18.75%);
+  }
+}
+@media (min-width: 64rem) {
+  html {
+    --page: 93.75%;
+  }
 }
 
 body {
@@ -58,6 +104,13 @@ body {
   color: var(--color-ink);
   font-family: var(--font-sans);
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Any space between letters would cut Arabic words apart. */
+*,
+*::before,
+*::after {
+  letter-spacing: 0 !important;
 }
 
 button:not(:disabled) {
@@ -103,15 +156,27 @@ button:not(:disabled) {
   overflow: clip;
 }
 
+/* One line, cut with dots. The padding makes room for marks above and below that the cut would slice off. */
+@utility name-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-block: 0.5em;
+  margin-block: -0.5em;
+}
+
 @utility field {
   width: 100%;
   border: 1px solid var(--color-line);
   border-radius: 0.625rem;
   background: var(--color-night);
   color: var(--color-ink);
-  padding: 0.625rem 0.75rem;
-  /* Below 16px, iOS zooms the page when the field gets focus. */
+  padding: 0.5rem 0.75rem;
   font-size: 1rem;
+  /* Below 16px, iOS zooms the page when the field gets focus. */
+  @supports (-webkit-touch-callout: none) {
+    font-size: 16px;
+  }
   &::placeholder {
     color: var(--color-dim);
   }
@@ -135,9 +200,10 @@ button:not(:disabled) {
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  min-height: 2.75rem;
+  min-height: 2.5rem;
   border-radius: 0.625rem;
   padding: 0.5rem 1rem;
+  font-family: var(--font-ui);
   font-weight: 700;
   transition: transform 0.12s, background-color 0.12s;
   &:active:not(:disabled) {
@@ -178,8 +244,8 @@ button:not(:disabled) {
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: 2.75rem;
-  height: 2.75rem;
+  width: 2.5rem;
+  height: 2.5rem;
   border-radius: 0.625rem;
   color: var(--color-soft);
   &:hover:not(:disabled) {
@@ -202,4 +268,48 @@ dialog::backdrop {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+/* The opening map draws its own coast, then fills with gold. */
+.splash-map {
+  overflow: visible;
+  stroke: var(--color-gold);
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+.splash-map path {
+  fill: var(--color-gold-deep);
+  stroke-dasharray: 1;
+  animation: splash-draw 0.7s ease-out both;
+}
+@keyframes splash-draw {
+  from { stroke-dashoffset: 1; fill-opacity: 0; }
+  to { stroke-dashoffset: 0; fill-opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash-map path { animation: none; }
+}
+
+/* A gift crosses the screen without covering it: no backdrop, only the picture and who sent it. */
+.gift {
+  animation: gift-fade 3.2s linear both;
+}
+.gift-picture {
+  filter: drop-shadow(0 0.75rem 1.25rem rgb(0 0 0 / 0.45));
+  animation: gift-rise 3.2s cubic-bezier(0.2, 0.9, 0.2, 1) both;
+}
+.gift-name {
+  text-shadow: 0 0 0.5rem var(--color-night), 0 0 0.25rem var(--color-night), 0 1px 2px var(--color-night);
+}
+@keyframes gift-fade {
+  0%, 100% { opacity: 0; }
+  8%, 86% { opacity: 1; }
+}
+@keyframes gift-rise {
+  0% { transform: translateY(35vh) scale(0.3); }
+  25%, 85% { transform: none; }
+  100% { transform: translateY(-8vh) scale(1.12); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gift-picture { animation: none; }
 }

@@ -1,0 +1,95 @@
+/*
+ * Frames around a picture: a turning metal ring behind the star, and an emblem at its foot. Only transform and
+ * opacity move, so a room full of frames stays light on a phone.
+ */
+.frame {
+  --ring: #8a5510, #ffe9a6, #e9b445, #fff4c9, #b87a1c, #8a5510;
+  position: absolute;
+  inset: -9%;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.frame-eagle { --ring: #3b2a17, #f4ead7, #9a7444, #fffdf5, #6b4a24, #3b2a17; }
+.frame-rose { --ring: #6d0f24, #ff9db0, #d92b4b, #ffd9df, #9c1734, #6d0f24; }
+.frame-diamond { --ring: #1d5c8a, #d9f6ff, #5cc3f0, #ffffff, #2f86bd, #1d5c8a; }
+.frame-fire { --ring: #7a1c00, #ffd34d, #ff6a00, #fff0a8, #d93a00, #7a1c00; }
+
+/* Rings that come with a rank. They are thinner and stay still; only frames given by hand turn. */
+.frame-title { --ring: #7a4a12, #ffe08a, #c98a2b, #fff1c2, #7a4a12; }
+.frame-vip { --ring: #4a2a7a, #e3ccff, #9a63e0, #f5ebff, #4a2a7a; }
+.frame-moderator { --ring: #0f5a52, #b9fff3, #35b8a8, #e4fffa, #0f5a52; }
+.frame-admin { --ring: #14407e, #bcdcff, #3f8ae0, #e8f3ff, #14407e; }
+.frame-advisor { --ring: #55606c, #ffffff, #a9b6c4, #f4f8fc, #55606c; }
+.frame-coowner { --ring: #7a1230, #ffd98a, #c22f55, #fff0c4, #7a1230; }
+
+.frame-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: conic-gradient(var(--ring));
+  -webkit-mask: radial-gradient(closest-side, transparent 84%, #000 86%);
+  mask: radial-gradient(closest-side, transparent 84%, #000 86%);
+  animation: frame-turn 5s linear infinite;
+}
+:is(.frame-title, .frame-vip, .frame-moderator, .frame-admin, .frame-advisor, .frame-coowner) .frame-ring {
+  -webkit-mask: radial-gradient(closest-side, transparent 88%, #000 90%);
+  mask: radial-gradient(closest-side, transparent 88%, #000 90%);
+  animation: none;
+}
+.frame-emblem {
+  position: absolute;
+  right: -10%;
+  bottom: -8%;
+  width: 46%;
+  max-width: none;
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.7));
+}
+
+/* The owner's own: a whole golden lion that sways and shines, at the foot of the picture and the far end of the title. */
+.lion {
+  position: relative;
+  display: inline-block;
+  aspect-ratio: 165 / 240;
+  transform-origin: 60% 100%;
+  animation: lion-sway 3.4s ease-in-out infinite;
+  pointer-events: none;
+}
+.lion img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+}
+.lion img + img {
+  filter: brightness(1.28) saturate(0.85) drop-shadow(0 0 1px #ffe9b0);
+  animation: lion-shine 2.6s ease-in-out infinite;
+}
+.frame .lion {
+  position: absolute;
+  right: -20%;
+  bottom: 14%;
+  height: 64%;
+}
+.royal .lion {
+  position: absolute;
+  left: -1.15em;
+  bottom: -0.2em;
+  height: 2.3em;
+}
+
+@keyframes frame-turn {
+  to { transform: rotate(1turn); }
+}
+@keyframes lion-sway {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(5deg) scale(1.05); }
+}
+@keyframes lion-shine {
+  0%, 55%, 100% { opacity: 0; }
+  78% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .frame-ring, .lion, .lion img + img { animation: none; }
+  .lion img + img { opacity: 0; }
+}

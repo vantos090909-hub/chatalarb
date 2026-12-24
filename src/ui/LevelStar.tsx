@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { Person } from '../../shared/types';
-import { isStaff } from '../../shared/rules';
+import { DIAMOND_LEVEL, isOwner, isStaff } from '../../shared/rules';
+import { display } from '../lib/display';
+import { PictureFrame, rankFrame } from './PictureFrame';
+import crown from './royal/crown.svg';
+import diamond from './royal/diamond.svg';
 
 const STAR = 'M50 3 63.8 16.8H83.2V36.2L97 50 83.2 63.8V83.2H63.8L50 97 36.2 83.2H16.8V63.8L3 50 16.8 36.2V16.8H36.2Z';
 
@@ -26,21 +30,25 @@ const STAR_CLIP = `polygon(${[
   .join(',')})`;
 
 interface Props {
-  person: Pick<Person, 'points' | 'role' | 'title' | 'avatarId'>;
+  person: Pick<Person, 'points' | 'role' | 'title' | 'avatarId' | 'frame' | 'away'>;
   online?: boolean;
+  /** Without the crown or diamond, where something else sits on top. */
+  bare?: boolean;
   className?: string;
 }
 
 /**
  * A person's level inside an eight-pointed star: teal up to level 9, gold from 10 and for VIPs and titles, solid gold for staff.
- * With a profile picture the star frames the picture and the level moves to a small tag.
+ * With a profile picture the star frames the picture and the level moves to a small tag. Owners and royal titles wear a
+ * crown on top, and people from level 20 a diamond, as far as the matrix has them switched on.
  */
-export function LevelStar({ person: { points, role, title, avatarId }, online, className = 'size-10' }: Props) {
+export function LevelStar({ person: { points, role, title, avatarId, frame, away }, online, bare, className = 'size-8' }: Props) {
   const [broken, setBroken] = useState(false);
   useEffect(() => setBroken(false), [avatarId]);
 
   const picture = avatarId && !broken ? `/api/avatar/${avatarId}` : null;
-  const guest = role === 'guest';
+  // A guest shows a figure until the owner gives them a level.
+  const guest = role === 'guest' && points === 0;
   const staff = isStaff(role);
   const gold = staff || role === 'vip' || title !== null || points >= 10;
   const shape = guest
@@ -50,6 +58,11 @@ export function LevelStar({ person: { points, role, title, avatarId }, online, c
       : gold
         ? 'fill-gold-deep stroke-gold'
         : 'fill-teal-deep stroke-teal';
+  const { crown: crowns, diamonds } = display();
+  const crowned = isOwner(role) || (title !== null && crowns);
+  const jewel = bare ? null : crowned ? crown : diamonds && role !== 'guest' && points >= DIAMOND_LEVEL ? diamond : null;
+  // A frame someone was given by hand comes before the one of their rank.
+  const worn = frame ?? rankFrame({ role, title });
   const label = guest ? 'زائر' : `المستوى ${points}`;
   const digits = String(points).length;
 
@@ -80,19 +93,27 @@ export function LevelStar({ person: { points, role, title, avatarId }, online, c
           </text>
         )}
       </svg>
+      {jewel && (
+        <img
+          src={jewel}
+          alt=""
+          className={`pointer-events-none absolute start-1/2 translate-x-1/2 drop-shadow-[0_1px_1px_rgb(0_0_0/0.6)] ${jewel === crown ? '-top-[22%] w-[56%]' : '-top-[14%] w-[34%]'}`}
+        />
+      )}
       {picture && (
         <span
           aria-hidden="true"
-          className={`absolute -bottom-1 start-1/2 translate-x-1/2 rounded-full border border-deep px-1.5 text-[0.65rem] font-bold leading-4 ${
+          className={`absolute -bottom-1 start-1/2 translate-x-1/2 rounded-full border border-deep px-1.5 text-tiny font-bold leading-4 ${
             staff ? 'bg-gold text-night' : gold ? 'bg-gold-deep text-gold' : 'bg-teal-deep text-ink'
           }`}
         >
           {points}
         </span>
       )}
+      {worn && <PictureFrame frame={worn} />}
       {online && (
-        <span className="absolute bottom-0 end-0 size-2.5 rounded-full border-2 border-deep bg-[#6fdc8c]">
-          <span className="sr-only">متصل</span>
+        <span className={`absolute bottom-0 end-0 size-2 rounded-full ring-1 ring-deep ${away ? 'bg-[#e8a33d]' : 'bg-[#6fdc8c]'}`}>
+          <span className="sr-only">{away ? 'بعيد مؤقتاً' : 'متصل'}</span>
         </span>
       )}
     </span>

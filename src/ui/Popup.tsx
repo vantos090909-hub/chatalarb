@@ -63,7 +63,7 @@ export const MenuItem = ({ icon: Icon, label, badge, danger, onClick }: ItemProp
     <button
       type="button"
       onClick={onClick}
-      className={`flex min-h-11 w-full items-center gap-3 rounded-lg px-3 text-start hover:bg-panel focus-visible:-outline-offset-2 ${danger ? 'text-rose' : ''}`}
+      className={`flex min-h-9 w-full items-center gap-3 rounded-lg px-3 text-start hover:bg-panel focus-visible:-outline-offset-2 ${danger ? 'text-rose' : ''}`}
     >
       <Icon aria-hidden="true" className={`size-5 shrink-0 ${danger ? '' : 'text-gold'}`} />
       <span className="min-w-0 flex-1 truncate">{label}</span>

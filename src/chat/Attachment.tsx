@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { LoaderCircle, Pause, Play } from 'lucide-react';
+import { Download, Image as ImageIcon, LoaderCircle, Pause, Play } from 'lucide-react';
 import type { MessageKind } from '../../shared/types';
-import { useMediaUrl } from '../lib/media';
+import { download, useMediaUrl } from '../lib/media';
+import { useAction } from '../ui/Dialog';
 
 const clock = (seconds: number) =>
   `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
@@ -80,15 +81,57 @@ export function AudioPlayer({ mediaId, localUrl, label, wide }: AudioProps) {
   );
 }
 
-export function PrivateImage({ mediaId, localUrl, alt }: { mediaId: string | null; localUrl?: string; alt: string }) {
-  const remote = useMediaUrl(localUrl ? null : mediaId);
+/** Saves a file with one press. */
+function DownloadButton({ mediaId, label }: { mediaId: string; label: string }) {
+  const { busy, error, run } = useAction();
+  return (
+    <button
+      type="button"
+      disabled={busy}
+      title={error ?? label}
+      aria-label={label}
+      onClick={(event) => {
+        event.stopPropagation();
+        void run(() => download(mediaId));
+      }}
+      className={`grid size-9 shrink-0 place-items-center rounded-full hover:bg-night/40 ${error ? 'text-rose' : 'text-gold'}`}
+    >
+      {busy ? <LoaderCircle className="size-5 animate-spin" /> : <Download className="size-5" />}
+    </button>
+  );
+}
+
+/** A picture; pressing it downloads it. */
+export function PrivateImage({ mediaId, localUrl, alt, waits }: { mediaId: string | null; localUrl?: string; alt: string; waits?: boolean }) {
+  const [wanted, setWanted] = useState(!waits);
+  const remote = useMediaUrl(localUrl ? null : mediaId, wanted);
+  const { busy, error, run } = useAction();
   const url = localUrl ?? remote.url;
   if (remote.failed) return FAILED;
+  if (!wanted) return <Closed icon={ImageIcon} label="عرض الصورة" onOpen={() => setWanted(true)} />;
   if (!url) return <div className="h-44 w-60 max-w-full animate-pulse rounded-xl bg-raise" />;
+  const picture = <img src={url} alt={alt} className="max-h-80 max-w-full rounded-xl object-contain" />;
+  if (!mediaId) return picture;
   return (
-    <a href={url} target="_blank" rel="noreferrer">
-      <img src={url} alt={alt} className="max-h-80 max-w-full rounded-xl object-contain" />
-    </a>
+    <>
+      <button type="button" title="اضغط لتنزيل الصورة" aria-label={`تنزيل: ${alt}`} disabled={busy} onClick={() => run(() => download(mediaId))} className="relative block max-w-full rounded-xl">
+        {picture}
+        <span aria-hidden="true" className="absolute bottom-1.5 end-1.5 grid size-7 place-items-center rounded-full bg-night/70 text-gold">
+          {busy ? <LoaderCircle className="size-4 animate-spin" /> : <Download className="size-4" />}
+        </span>
+      </button>
+      {error && <p role="alert" className="text-xs text-rose">{error}</p>}
+    </>
+  );
+}
+
+/** Stands in for a file until it is asked for. */
+function Closed({ icon: Icon, label, busy, onOpen }: { icon: typeof Play; label: string; busy?: boolean; onOpen: () => void }) {
+  return (
+    <button type="button" disabled={busy} onClick={onOpen} className="flex h-28 w-60 max-w-full flex-col items-center justify-center gap-2 rounded-xl bg-night/60 text-sm">
+      {busy ? <LoaderCircle className="size-7 animate-spin text-gold" /> : <Icon className="size-7 text-gold" />}
+      {busy ? 'جارٍ التحميل…' : label}
+    </button>
   );
 }
 
@@ -97,22 +140,34 @@ function PrivateVideo({ mediaId, localUrl }: { mediaId: string | null; localUrl?
   const remote = useMediaUrl(localUrl ? null : mediaId, wanted);
   const url = localUrl ?? remote.url;
   if (remote.failed) return FAILED;
-  if (url) return <video src={url} controls playsInline autoPlay={wanted} className="max-h-80 max-w-full rounded-xl" />;
   return (
-    <button
-      type="button"
-      disabled={wanted}
-      onClick={() => setWanted(true)}
-      className="flex h-36 w-60 max-w-full flex-col items-center justify-center gap-2 rounded-xl bg-night/60 text-sm"
-    >
-      {wanted ? <LoaderCircle className="size-7 animate-spin text-gold" /> : <Play className="size-7 text-gold" fill="currentColor" />}
-      {wanted ? 'جارٍ التحميل…' : 'تشغيل الفيديو'}
-    </button>
+    <div>
+      {url ? (
+        <video src={url} controls playsInline autoPlay={wanted} className="max-h-80 max-w-full rounded-xl" />
+      ) : (
+        <Closed icon={Play} label="تشغيل الفيديو" busy={wanted} onOpen={() => setWanted(true)} />
+      )}
+      {mediaId && <DownloadButton mediaId={mediaId} label="تنزيل الفيديو" />}
+    </div>
   );
 }
 
-export function Attachment({ kind, mediaId, localUrl }: { kind: MessageKind; mediaId: string | null; localUrl?: string }) {
-  if (kind === 'audio') return <AudioPlayer mediaId={mediaId} localUrl={localUrl} label="رسالة صوتية" />;
+interface AttachmentProps {
+  kind: MessageKind;
+  mediaId: string | null;
+  localUrl?: string;
+  /** Loads a picture only when asked, for long lists. */
+  waits?: boolean;
+}
+
+/** A file in a conversation. Pictures download with a press; recordings and videos have a button for it. */
+export function Attachment({ kind, mediaId, localUrl, waits }: AttachmentProps) {
   if (kind === 'video') return <PrivateVideo mediaId={mediaId} localUrl={localUrl} />;
-  return <PrivateImage mediaId={mediaId} localUrl={localUrl} alt="صورة مرسلة في المحادثة" />;
+  if (kind === 'image') return <PrivateImage mediaId={mediaId} localUrl={localUrl} alt="صورة مرسلة في المحادثة" waits={waits} />;
+  return (
+    <div className="flex max-w-full items-center gap-1">
+      <div className="min-w-0"><AudioPlayer mediaId={mediaId} localUrl={localUrl} label="رسالة صوتية" /></div>
+      {mediaId && <DownloadButton mediaId={mediaId} label="تنزيل الرسالة الصوتية" />}
+    </div>
+  );
 }

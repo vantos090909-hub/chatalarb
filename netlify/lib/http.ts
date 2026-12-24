@@ -5,7 +5,9 @@
 export class Refusal extends Error {
   constructor(
     readonly status: number,
-    readonly code: string
+    readonly code: string,
+    /** Sent along with the code. */
+    readonly detail: Record<string, unknown> = {}
   ) {
     super(code);
   }
@@ -16,7 +18,7 @@ export function json(data: unknown, status = 200): Response {
 }
 
 export function failure(error: unknown): Response {
-  if (error instanceof Refusal) return json({ error: error.code }, error.status);
+  if (error instanceof Refusal) return json({ ...error.detail, error: error.code }, error.status);
   console.error('Unexpected API failure', error);
   return json({ error: 'server_error' }, 500);
 }

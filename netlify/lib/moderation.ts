@@ -1,13 +1,25 @@
 import { sql } from 'drizzle-orm';
 import { query } from '../../db/index.js';
-import { ANNOUNCEMENT_MAX, canBroadcast, isStaff, REASON_MAX, REPORTED_MESSAGES } from '../../shared/rules.js';
-import type { Announcement, Person, Report, ReportedMessage, ReportSource } from '../../shared/types.js';
+import {
+  ANNOUNCEMENT_DAYS,
+  ANNOUNCEMENT_MAX,
+  canAnnounceIn,
+  canRemoveNews,
+  REASON_MAX,
+  REPORTED_MESSAGES,
+  TENANT_NEWS_PER_DAY,
+} from '../../shared/rules.js';
+import { can } from '../../shared/permissions.js';
+import type { Announcement, Audience, Person, Report, ReportedMessage, ReportSource } from '../../shared/types.js';
+import { note } from './audit.js';
 import { between, iso } from './chat.js';
 import { cleanText, json, Refusal, uuid } from './http.js';
 import type { PersonRow } from './identity.js';
 import { removeMedia } from './media.js';
+import { demand } from './policy.js';
 import { PERSON } from './private.js';
 import { assertRoom } from './rooms.js';
+import { allowed } from './terms.js';
 
 const REPORTS_PER_HOUR = 10;
 
@@ -20,7 +32,7 @@ export async function sendReport(me: PersonRow, body: Record<string, unknown>): 
   const source = body.source as ReportSource;
   const reason = cleanText(body.reason ?? '', REASON_MAX);
   if (target === me.id || (source !== 'room' && source !== 'private')) throw new Refusal(400, 'bad_request');
-  const roomId = source === 'room' ? assertRoom(me, body.roomId) : null;
+  const roomId = source === 'room' ? (await assertRoom(me, body.roomId)).id : null;
 
   const [recent] = await query<{ count: number }>(sql`
     select count(*)::int as count from reports
@@ -66,7 +78,7 @@ export async function sendReport(me: PersonRow, body: Record<string, unknown>): 
 }
 
 export async function readReports(me: PersonRow): Promise<Response> {
-  if (!isStaff(me.role)) throw new Refusal(422, 'staff_only');
+  demand(me, 'reports');
   type Row = {
     id: string;
     source: ReportSource;
@@ -100,7 +112,7 @@ export async function readReports(me: PersonRow): Promise<Response> {
 
 /** Closes a report and drops the files that were kept only for it. */
 export async function closeReport(me: PersonRow, id: string): Promise<Response> {
-  if (!isStaff(me.role)) throw new Refusal(422, 'staff_only');
+  demand(me, 'reports');
   const [closed] = await query<{ files: string[] }>(sql`
     update reports set resolved_at = now(), resolved_by = ${me.id}::uuid
     where id = ${id}::uuid and resolved_at is null
@@ -111,32 +123,78 @@ export async function closeReport(me: PersonRow, id: string): Promise<Response> 
     const used = await query(sql`select 1 as ok from messages where media_id = ${file}::uuid limit 1`);
     if (used.length === 0) await removeMedia([file]);
   }
+  await note(me, 'reportClosed');
   return json({ closed: true });
 }
 
+const AUDIENCES: Audience[] = ['all', 'guests', 'members', 'tenants'];
+
+/** A public notice: to everyone or one kind of people from the administration, or to one room from its tenant or the owner. */
 export async function announce(me: PersonRow, body: Record<string, unknown>): Promise<Response> {
-  if (!canBroadcast(me.role)) throw new Refusal(422, 'staff_only');
+  const roomId = body.roomId == null ? null : (await assertRoom(me, body.roomId)).id;
+  if (roomId ? !canAnnounceIn(me, roomId) : !can(me, 'broadcast')) throw new Refusal(422, roomId ? 'not_your_room' : 'staff_only');
   const text = cleanText(body.text, ANNOUNCEMENT_MAX);
-  if (!text) throw new Refusal(400, 'bad_request');
-  await query(sql`insert into announcements (author_id, body) values (${me.id}::uuid, ${text})`);
+  const audience = (roomId ? 'all' : (body.audience ?? 'all')) as Audience;
+  if (!text || !AUDIENCES.includes(audience)) throw new Refusal(400, 'bad_request');
+  if (me.role !== 'owner') await allowed(text);
+  const sent = await query(sql`
+    insert into announcements (author_id, room_id, audience, body) select ${me.id}::uuid, ${roomId}, ${audience}, ${text}
+    where ${roomId === null || can(me, 'rooms')}::boolean or (select count(*) from announcements
+      where author_id = ${me.id}::uuid and room_id is not null and created_at > now() - interval '1 day') < ${TENANT_NEWS_PER_DAY}
+    returning id`);
+  if (sent.length === 0) throw new Refusal(422, 'news_limit');
+  await note(me, 'news', { roomId, note: text });
   return json({ sent: true }, 201);
 }
 
-export async function withdrawAnnouncement(me: PersonRow): Promise<Response> {
-  if (!canBroadcast(me.role)) throw new Refusal(422, 'staff_only');
-  // Only the one on screen: earlier ones have already left it and stay in the news.
-  await query(sql`
-    update announcements set active = false
-    where id = (select id from announcements order by created_at desc limit 1)`);
-  return json({ withdrawn: true });
+export async function removeNews(me: PersonRow, id: string): Promise<Response> {
+  const [item] = await query<{ room_id: string | null; body: string }>(sql`select room_id, body from announcements where id = ${id}::uuid and active`);
+  if (!item) throw new Refusal(404, 'not_found');
+  if (!canRemoveNews(me, { roomId: item.room_id })) throw new Refusal(422, 'staff_only');
+  await query(sql`update announcements set active = false where id = ${id}::uuid`);
+  await note(me, 'newsRemoved', { roomId: item.room_id, note: item.body });
+  return json({ removed: true });
 }
 
-/** What the administration announced lately, except what it took back. */
-export async function readNews(): Promise<Response> {
-  const rows = await query<{ id: string; body: string; author: string; created_at: string | Date }>(sql`
-    select a.id, a.body, p.name as author, a.created_at from announcements a join people p on p.id = a.author_id
-    where a.active and a.created_at > now() - interval '90 days' order by a.created_at desc limit 50`);
-  return json({
-    news: rows.map((row): Announcement => ({ id: row.id, text: row.body, author: row.author, createdAt: iso(row.created_at) })),
-  });
+/** Public notices someone in `roomId` may read: the administration's to people like them, and that room's own. Whoever sends notices reads them all. */
+const newsIn = (me: PersonRow, roomId: string | null) => sql`a.active and a.created_at > now() - make_interval(days => ${ANNOUNCEMENT_DAYS}::int)
+  and (a.room_id is null or a.room_id = ${roomId})
+  and (a.audience = 'all' or ${can(me, 'broadcast')}::boolean or a.audience = ${me.role === 'guest' ? 'guests' : 'members'}
+    or (a.audience = 'tenants' and ${me.adminOf.length > 0}::boolean))`;
+
+interface NewsRow {
+  id: string;
+  room_id: string | null;
+  audience: Audience;
+  body: string;
+  author: string;
+  created_at: string | Date;
+}
+const toNews = (row: NewsRow): Announcement => ({
+  id: row.id,
+  roomId: row.room_id,
+  audience: row.audience,
+  text: row.body,
+  author: row.author,
+  createdAt: iso(row.created_at),
+});
+
+export async function countNews(me: PersonRow, roomId: string | null): Promise<{ unread: number; latest: Announcement | null }> {
+  const rows = await query<NewsRow & { unread: number }>(sql`
+    select a.id, a.room_id, a.audience, a.body, p.name as author, a.created_at, count(*) over ()::int as unread
+    from announcements a join people p on p.id = a.author_id
+    where ${newsIn(me, roomId)} and a.author_id <> ${me.id}::uuid
+      and a.created_at > (select news_seen_at from people where id = ${me.id}::uuid)
+    order by a.created_at desc limit 1`);
+  return { unread: rows[0]?.unread ?? 0, latest: rows[0] ? toNews(rows[0]) : null };
+}
+
+/** The list, marked as read from the moment it is opened. */
+export async function readNews(me: PersonRow, room: string | null): Promise<Response> {
+  const roomId = room ? (await assertRoom(me, room)).id : null;
+  const rows = await query<NewsRow>(sql`
+    select a.id, a.room_id, a.audience, a.body, p.name as author, a.created_at from announcements a join people p on p.id = a.author_id
+    where ${newsIn(me, roomId)} order by a.created_at desc limit 50`);
+  await query(sql`update people set news_seen_at = now() where id = ${me.id}::uuid`);
+  return json({ news: rows.map(toNews) });
 }

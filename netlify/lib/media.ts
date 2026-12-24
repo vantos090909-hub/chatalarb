@@ -2,27 +2,28 @@ import { randomUUID } from 'node:crypto';
 import { getStore } from '@netlify/blobs';
 import { sql } from 'drizzle-orm';
 import { query } from '../../db/index.js';
-import { findRoom } from '../../shared/rooms.js';
 import {
   canDecorateProfile,
   canEnter,
   canHaveSong,
-  canPostRoomMedia,
+  canPost,
   CHUNK_BYTES,
-  isStaff,
+  isOwner,
   kindAllowedFor,
   MEDIA_LIMITS,
   mediaKindOf,
 } from '../../shared/rules.js';
-import type { MediaPurpose } from '../../shared/types.js';
+import { can } from '../../shared/permissions.js';
+import type { MediaPurpose, MessageKind } from '../../shared/types.js';
 import { json, Refusal, uuid } from './http.js';
 import type { PersonRow } from './identity.js';
+import { demand, demandFeature, denied } from './policy.js';
 import { privateAccess } from './private.js';
-import { assertMayStyle, assertMayWrite } from './rooms.js';
+import { assertMayCustomize, assertMayWrite, awaitsPassword, findRoom } from './rooms.js';
 
 const UPLOADS_PER_HOUR = 40;
 
-interface MediaRow {
+export interface MediaRow {
   id: string;
   owner_id: string;
   recipient_id: string | null;
@@ -53,7 +54,7 @@ export async function startUpload(me: PersonRow, body: Record<string, unknown>):
   const kind = mediaKindOf(contentType);
   const size = Number(body.size);
 
-  if (!['dm', 'room', 'song', 'story', 'avatar', 'backdrop'].includes(purpose)) throw new Refusal(400, 'bad_request');
+  if (!['dm', 'room', 'song', 'story', 'avatar', 'backdrop', 'icon'].includes(purpose)) throw new Refusal(400, 'bad_request');
   if (!kind || !kindAllowedFor(purpose, kind)) throw new Refusal(415, 'file_type');
   if (!Number.isInteger(size) || size <= 0) throw new Refusal(400, 'bad_request');
   if (size > MEDIA_LIMITS[kind]) throw new Refusal(413, `too_big_${kind}`);
@@ -62,13 +63,16 @@ export async function startUpload(me: PersonRow, body: Record<string, unknown>):
   let roomId: string | null = null;
   if (purpose === 'room') {
     roomId = await assertMayWrite(me, body.roomId);
-    if (!canPostRoomMedia(me)) throw new Refusal(422, 'room_media_level');
+    assertMayPostInRoom(me, kind);
   } else if (purpose === 'backdrop') {
     // Without a room it is the background of the entry screen.
     if (body.roomId === undefined) {
-      if (me.role !== 'owner') throw new Refusal(422, 'owner_only');
-    } else roomId = assertMayStyle(me, body.roomId);
+      demand(me, 'site');
+    } else roomId = (await assertMayCustomize(me, body.roomId, 'image')).id;
+  } else if (purpose === 'icon') {
+    if (!isOwner(me.role)) throw new Refusal(422, 'owner_only');
   } else if (purpose === 'song') {
+    demandFeature(me, 'songs');
     if (!canHaveSong(me)) throw new Refusal(422, 'song_role');
   } else if (purpose === 'dm') {
     recipient = uuid(body.to);
@@ -80,7 +84,7 @@ export async function startUpload(me: PersonRow, body: Record<string, unknown>):
   const [recent] = await query<{ count: number }>(sql`
     select count(*)::int as count from media
     where owner_id = ${me.id}::uuid and created_at > now() - interval '1 hour'`);
-  if (recent.count >= UPLOADS_PER_HOUR) throw new Refusal(429, 'slow_down');
+  if (me.role !== 'owner' && recent.count >= UPLOADS_PER_HOUR) throw new Refusal(429, 'slow_down');
 
   const id = randomUUID();
   await query(sql`
@@ -90,12 +94,22 @@ export async function startUpload(me: PersonRow, body: Record<string, unknown>):
   return json({ id }, 201);
 }
 
-export async function assertMayPost(me: PersonRow, recipient: string, kind: string): Promise<void> {
+export function assertMayPostInRoom(me: PersonRow, kind: 'image' | 'video' | 'audio'): void {
+  if (canPost(me, 'room', kind)) return;
+  const { features, members, mediaLevel } = me.policy;
+  const switchedOn = features.roomMedia && members[({ image: 'images', video: 'video', audio: 'audio' } as const)[kind]];
+  if (me.role !== 'guest' && switchedOn) throw new Refusal(422, 'room_media_level', { level: mediaLevel });
+  throw denied(me, 'media_off');
+}
+
+export async function assertMayPost(me: PersonRow, recipient: string, kind: MessageKind): Promise<void> {
   const access = await privateAccess(me, recipient);
+  if (access.block === 'notAllowed') throw denied(me, 'private_off');
   if (access.block) throw new Refusal(422, `private_${access.block}`);
   if (kind === 'text') return;
+  if (!canPost(me, 'private', kind)) throw denied(me, 'media_off');
   if (access.mediaBlock === 'guest') {
-    if (kind !== 'audio') throw new Refusal(422, 'guest_media');
+    if (kind !== 'audio') throw new Refusal(422, 'guest_receive');
   } else if (access.mediaBlock) {
     throw new Refusal(422, 'media_disabled');
   }
@@ -134,26 +148,30 @@ export async function finishedUpload(
 }
 
 export async function serveMedia(me: PersonRow, id: string): Promise<Response> {
-  const [row] = await query<MediaRow>(sql`
-    select * from media
+  const [row] = await query<MediaRow & { evidence: boolean }>(sql`
+    select *, ${can(me, 'reports')}::boolean and ${REPORTED} as evidence from media
     where id = ${id}::uuid and uploaded = (1 << chunks) - 1
-      and (purpose <> 'dm' or ${me.id}::uuid in (owner_id, recipient_id)
-        or (${isStaff(me.role)}::boolean and ${REPORTED}))`);
-  const room = findRoom(row?.room_id);
-  if (!row || (room && !canEnter(me, room))) throw new Refusal(404, 'not_found');
+      and (purpose <> 'dm'
+        or (${me.id}::uuid in (owner_id, recipient_id) and not exists (select 1 from messages where media_id = media.id and view_once))
+        or ${can(me, 'watch')}::boolean or (${can(me, 'reports')}::boolean and ${REPORTED}))`);
+  const room = await findRoom(row?.room_id);
+  const inside = !row?.room_id || row.evidence || (room && canEnter(me, room) && !(await awaitsPassword(me, room)));
+  if (!row || !inside) throw new Refusal(404, 'not_found');
   return fileResponse(row, { 'Cache-Control': 'private, no-store', 'Content-Disposition': 'attachment' });
 }
 
 /**
- * Profile pictures and backgrounds load as plain images and are cached. Everyone may see them:
- * the entry screen shows its background before anyone signs in.
+ * Profile pictures, backgrounds and the icon load as plain images and are cached. Everyone may see them:
+ * the entry screen shows its background before anyone signs in. A new picture always has a new address.
  */
 export async function servePicture(id: string): Promise<Response> {
   const [row] = await query<MediaRow>(sql`
     select m.* from media m where m.id = ${id}::uuid and (
       exists (select 1 from people where avatar_media_id = m.id)
       or exists (select 1 from room_looks where image_id = m.id)
-      or exists (select 1 from app_settings where key = 'entry' and value->>'imageId' = m.id::text))`);
+      or exists (select 1 from app_settings where key = 'entry' and value->>'imageId' = m.id::text)
+      or exists (select 1 from app_settings where key = 'app'
+        and m.id::text in (value->'icons'->>'any512', value->'icons'->>'any192', value->'icons'->>'maskable512')))`);
   if (!row) throw new Refusal(404, 'not_found');
   return fileResponse(row, {
     'Cache-Control': 'public, max-age=86400',
@@ -161,16 +179,20 @@ export async function servePicture(id: string): Promise<Response> {
   });
 }
 
-function fileResponse(row: MediaRow, headers: Record<string, string>): Response {
+/** Streams a stored file. `done` runs once all of it has been read. */
+export function fileResponse(row: MediaRow, headers: Record<string, string>, done?: () => Promise<void>): Response {
   const files = store();
   let next = 0;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      if (next >= row.chunks) return controller.close();
       const chunk = await files.get(chunkKey(row.id, next), { type: 'arrayBuffer' });
       if (!chunk) return controller.error(new Error(`Media ${row.id} is missing chunk ${next}`));
       next += 1;
       controller.enqueue(new Uint8Array(chunk));
+      if (next < row.chunks) return;
+      // The file has been handed over by now; a failure here must not spoil it, and the hourly cleanup tries again.
+      await done?.().catch((error) => console.error('Could not delete an opened file', error));
+      controller.close();
     },
   });
   return new Response(body, {

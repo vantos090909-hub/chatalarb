@@ -39,7 +39,7 @@ import ca from 'flag-icons/flags/4x3/ca.svg';
 import au from 'flag-icons/flags/4x3/au.svg';
 import br from 'flag-icons/flags/4x3/br.svg';
 
-/** Image files rather than flag emoji, which Windows shows as two letters. A country's room has the same id as its flag. */
+/** Image files rather than flag emoji, which Windows shows as two letters. */
 export const FLAGS: Record<string, string> = {
   ae, bh, dz, eg, iq, jo, kw, lb, ly, ma, om, ps, qa, sa, sd, sy, tn, ye,
   mr, so, dj, km, tr, de, se, fr, nl, be, at, ch, dk, no, gb, es, it, gr, us, ca, au, br,

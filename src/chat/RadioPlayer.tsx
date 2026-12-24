@@ -6,24 +6,25 @@ import { useData } from '../lib/useData';
 import { ErrorLine } from '../ui/Dialog';
 import { Popup } from '../ui/Popup';
 
-/** The radio button at the end of the writing row, and the stations behind it. */
-export function RadioPlayer() {
+/** The radio at the left end of the bottom bar, and the stations that open above it. */
+export function RadioPlayer({ tab }: { /** The look of a button on that bar. */ tab: string }) {
   const [open, setOpen] = useState(false);
   const { status } = useRadio();
   const on = status === 'playing' || status === 'loading';
   return (
-    <>
+    <div className="relative flex min-w-fit flex-1 sm:max-w-52">
       <button
         type="button"
         onClick={() => setOpen(true)}
         aria-expanded={open}
         aria-label={on ? 'الراديو، يعمل الآن' : 'الراديو'}
-        className={`icon-btn !w-10 ${on ? '!text-gold' : ''}`}
+        className={`${tab} ${on || open ? 'text-gold' : 'text-soft'}`}
       >
-        <Radio className={`size-6 ${status === 'playing' ? 'animate-pulse' : ''}`} />
+        <Radio aria-hidden="true" className={`size-5.5 short:size-4 ${status === 'playing' ? 'animate-pulse' : ''}`} />
+        <span>الراديو</span>
       </button>
       {open && <Stations onClose={() => setOpen(false)} />}
-    </>
+    </div>
   );
 }
 
@@ -33,7 +34,7 @@ function Stations({ onClose }: { onClose: () => void }) {
   const on = status === 'playing' || status === 'loading';
 
   return (
-    <Popup label="الراديو" onClose={onClose} className="bottom-full end-1 mb-1 flex max-h-[min(26rem,calc(var(--app-height,100dvh)-9rem))] w-72 flex-col">
+    <Popup label="الراديو" onClose={onClose} className="bottom-full end-0 mb-1 flex max-h-[min(26rem,calc(var(--app-height,100dvh)-9rem))] w-72 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         <ErrorLine>{error}</ErrorLine>
         {!data && !error && <p role="status" className="px-3 py-6 text-sm text-soft">جارٍ تحميل القنوات…</p>}

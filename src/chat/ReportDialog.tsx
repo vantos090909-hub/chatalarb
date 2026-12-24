@@ -4,6 +4,7 @@ import { roomLabel, type Room } from '../../shared/rooms';
 import type { Person, ReportSource } from '../../shared/types';
 import { post } from '../lib/api';
 import { Dialog, ErrorLine, useAction } from '../ui/Dialog';
+import { Name, Words } from '../ui/PersonName';
 
 interface Props {
   person: Person;
@@ -23,7 +24,7 @@ export function ReportDialog({ person, room, onClose }: Props) {
     return (
       <Dialog title="وصل البلاغ" onClose={onClose}>
         <p role="status" className="leading-relaxed text-soft">
-          أصبح البلاغ والرسائل المرفقة عند الإدارة. يمكنك أيضاً تجاهل {person.name} حتى لا ترى رسائله.
+          أصبح البلاغ والرسائل المرفقة عند الإدارة. يمكنك أيضاً تجاهل <Name>{person.name}</Name> حتى لا ترى رسائله.
         </p>
         <button type="button" onClick={onClose} className="btn btn-main mt-5 w-full">
           تم
@@ -54,7 +55,7 @@ export function ReportDialog({ person, room, onClose }: Props) {
             ).map(([id, label]) => (
               <label key={id} className="flex min-h-11 cursor-pointer items-center gap-3">
                 <input type="radio" name="source" checked={source === id} onChange={() => setSource(id)} className="size-5 shrink-0 accent-teal" />
-                {label}
+                <span><Words>{label}</Words></span>
               </label>
             ))}
           </fieldset>
@@ -67,7 +68,7 @@ export function ReportDialog({ person, room, onClose }: Props) {
           {source === 'room'
             ? `تُرسل آخر ${REPORTED_MESSAGES} رسائل له في الغرفة إلى الإدارة.`
             : `تُرسل آخر ${REPORTED_MESSAGES} رسائل بينكما، بما فيها رسائلك، إلى الإدارة.`}{' '}
-          لا يعرف {person.name} أنك أبلغت.
+          لا يعرف <Name>{person.name}</Name> أنك أبلغت.
         </p>
         <ErrorLine>{error}</ErrorLine>
         <button type="submit" disabled={busy} className="btn btn-danger w-full">

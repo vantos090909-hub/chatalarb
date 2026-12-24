@@ -1,15 +1,20 @@
-import { findRoom, roomLabel, type Room } from '../../shared/rooms';
+import { roomLabel, type Room } from '../../shared/rooms';
 import { ROLE_LABELS } from '../../shared/rules';
 import type { FoundPerson, Me, Person } from '../../shared/types';
+import { findRoom } from '../lib/rooms';
 import { useData } from '../lib/useData';
 import { ErrorLine } from '../ui/Dialog';
+import { VipButton } from '../ui/VipButton';
 import { EmptyNote, PersonRow } from './PersonRow';
 
 const RELOAD_MS = 20_000;
 
+/** Connected, away for a few minutes, or gone. */
+export const presenceText = ({ online, away }: Person) => (away ? 'بعيد مؤقتاً' : online ? 'متصل الآن' : 'غير متصل');
+
 export function placeText({ person, roomId }: FoundPerson): string {
   const room = findRoom(roomId);
-  return room ? `في ${roomLabel(room)}` : person.online ? 'متصل الآن' : 'غير متصل';
+  return room ? `${person.away ? 'بعيد مؤقتاً · ' : ''}في ${roomLabel(room)}` : presenceText(person);
 }
 
 interface ListProps {
@@ -18,27 +23,28 @@ interface ListProps {
 }
 
 /** Everyone online: this room first, kept current by the engine, then the other rooms. */
-export function OnlineList({ me, room, people, online, onProfile }: ListProps & { room: Room; people: Person[]; online: number }) {
+export function OnlineList({ me, room, people, online, onProfile, onVip }: ListProps & { room: Room; people: Person[]; online: number; onVip: () => void }) {
   const { data, error } = useData<{ people: FoundPerson[] }>('directory?list=online', online, RELOAD_MS);
   const here = new Set(people.map(({ id }) => id));
   const others = data?.people.filter(({ person }) => !here.has(person.id)) ?? [];
-  const detail = (person: Person) => `${person.id === me.id ? 'أنت · ' : ''}${ROLE_LABELS[person.role]}`;
+  const detail = (person: Person) => `${person.id === me.id ? 'أنت · ' : ''}${ROLE_LABELS[person.role]}${person.away ? ' · بعيد' : ''}`;
 
   return (
     <>
+      <VipButton onClick={onVip} />
       <ErrorLine>{error}</ErrorLine>
-      <h3 className="px-2 py-2 text-sm font-medium text-gold">
+      <h3 className="px-1.5 py-1 text-xs font-medium text-gold">
         في {roomLabel(room)} ({people.length})
       </h3>
       <ul>
-        {people.map((person) => <PersonRow key={person.id} person={person} detail={detail(person)} onOpen={onProfile} />)}
+        {people.map((person) => <PersonRow dense key={person.id} person={person} detail={detail(person)} onOpen={onProfile} />)}
       </ul>
       {others.length > 0 && (
         <>
-          <h3 className="px-2 py-2 text-sm font-medium text-gold">في بقية الغرف ({others.length})</h3>
+          <h3 className="px-1.5 py-1 text-xs font-medium text-gold">في بقية الغرف ({others.length})</h3>
           <ul>
             {others.map((found) => (
-              <PersonRow key={found.person.id} person={found.person} detail={placeText(found)} onOpen={onProfile} />
+              <PersonRow dense key={found.person.id} person={found.person} detail={placeText(found)} onOpen={onProfile} />
             ))}
           </ul>
         </>
@@ -55,7 +61,7 @@ export function Ranking({ list, onProfile }: { list: 'vip' | 'rich'; onProfile: 
   return (
     <>
       <p className="px-2 py-2 text-sm leading-relaxed text-soft">
-        {rich ? 'الأعضاء الأعلى نقاطاً في الشات كله.' : 'المالك والإدارة وأصحاب الألقاب الملكية وأعضاء VIP.'}
+        {rich ? 'الأعضاء الأعلى نقاطاً في الشات كله.' : 'المالك والإدارة وأصحاب الألقاب الملكية والأعضاء المميزون.'}
       </p>
       {data.people.length === 0 && <EmptyNote>{rich ? 'لا نقاط بعد.' : 'لا أحد هنا بعد.'}</EmptyNote>}
       <ol>

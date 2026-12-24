@@ -1,0 +1,126 @@
+/*
+ * The owner's title: a dark enamel plate in a bevelled gold frame, a crown on its top edge, a diamond on the right and a lion on the left.
+ * Every size is in em, so the plate follows the text it stands in. Nothing here clips the name: Arabic marks reach
+ * far above and below the line, and only the box that cuts a name too long for its place has an edge.
+ */
+.royal {
+  --tone: #f3c55c;
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+  max-width: calc(100% - 1.6em);
+  /* The lion stands on the left end. */
+  margin: 0.76em 0.5em 0.12em 1.1em;
+  border: 0.125em solid transparent;
+  border-radius: 0.5em;
+  background:
+    linear-gradient(#17343a, #071013 70%) padding-box,
+    linear-gradient(165deg, #fff4c9, #e9b445 22%, #8a5510 46%, #ffe9a6 60%, #b87a1c 78%, #5a360a) border-box;
+  box-shadow:
+    inset 0 0.08em 0 rgb(255 240 190 / 0.35),
+    inset 0 -0.3em 0.45em rgb(0 0 0 / 0.55),
+    0 0.09em 0 #4a2b05,
+    0 0.28em 0.5em rgb(0 0 0 / 0.65);
+  color: var(--tone);
+  font-family: var(--font-naskh);
+  font-weight: 700;
+}
+
+.royal-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* The gold is painted only inside this box, so it must hold every mark. The margins give the space back. */
+  padding: 0.6em 0.75em;
+  /* The top leaves room inside the frame for the highest marks, clear of the gold and the crown. */
+  margin: -0.22em 0 -0.6em;
+  line-height: 1.5;
+  background: linear-gradient(
+      color-mix(in srgb, var(--tone), white 78%) 30%,
+      color-mix(in srgb, var(--tone), white 30%) 50%,
+      var(--tone) 72%
+    )
+    text;
+  color: transparent;
+  /* text-shadow would cover the gold; this falls behind it. */
+  filter: drop-shadow(0 0.07em 0 rgb(74 43 5 / 0.95)) drop-shadow(0 0.12em 0.1em rgb(0 0 0 / 0.8));
+}
+.royal-name::selection {
+  color: var(--color-ink);
+}
+
+.royal-crown,
+.royal-gem {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  filter: drop-shadow(0 0.1em 0.08em rgb(0 0 0 / 0.7));
+}
+.royal-crown {
+  top: -1.02em;
+  left: 50%;
+  width: 1.4em;
+  height: 1.05em;
+  translate: -50%;
+}
+.royal-gem {
+  top: 50%;
+  right: -0.55em;
+  width: 0.95em;
+  height: 0.95em;
+  translate: 0 -50%;
+}
+
+/* Light passing over the plate now and then, where the title appears once. Lists and rooms keep still. */
+.royal-sheen {
+  position: absolute;
+  inset: -0.1em;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.royal-sheen::before {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  width: 2em;
+  background: linear-gradient(100deg, transparent, rgb(255 248 220 / 0.55), transparent);
+  transform: translateX(-3em);
+  animation: royal-sheen 7s ease-in-out infinite;
+}
+@keyframes royal-sheen {
+  0%,
+  70% {
+    transform: translateX(-3em);
+  }
+  100% {
+    transform: translateX(24em);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .royal-sheen {
+    display: none;
+  }
+}
+
+/* A title the owner granted: the same metal, worn small. */
+.royal-badge {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.25rem;
+  border-radius: 999px;
+  padding: 0 0.45rem;
+  background: linear-gradient(#fff0b8, #ffd977 38%, #c98f2c 62%, #f2c866);
+  box-shadow:
+    inset 0 0.06rem 0 rgb(255 255 255 / 0.8),
+    inset 0 -0.08rem 0.05rem rgb(90 54 10 / 0.6),
+    0 0.12rem 0 #5a360a,
+    0 0.2rem 0.3rem rgb(0 0 0 / 0.5);
+  color: #2a1a04;
+  font-size: var(--text-tiny);
+  font-weight: 700;
+  line-height: 1.25rem;
+  text-shadow: 0 0.05rem 0 rgb(255 246 214 / 0.8);
+}

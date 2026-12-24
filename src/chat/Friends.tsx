@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Check, MessageCircle, X } from 'lucide-react';
-import { findRoom, roomLabel } from '../../shared/rooms';
+import { roomLabel } from '../../shared/rooms';
 import type { ActiveFriend, FriendsResponse, Person } from '../../shared/types';
 import { errorText, get, post } from '../lib/api';
 import type { ChatEngine } from '../lib/engine';
+import { findRoom } from '../lib/rooms';
 import { ErrorLine, useAction } from '../ui/Dialog';
 import { EmptyNote, PersonRow } from './PersonRow';
 
@@ -61,7 +62,7 @@ export function Friends({ requestsOnly, requests, active, engine, onPeer, onProf
               <PersonRow
                 key={person.id}
                 person={{ ...person, online }}
-                detail={online ? (room ? `في ${roomLabel(room)}` : 'متصل الآن') : 'غير متصل'}
+                detail={online ? `${person.away ? 'بعيد مؤقتاً' : 'متصل الآن'}${room ? ` · في ${roomLabel(room)}` : ''}` : 'غير متصل'}
                 onOpen={onProfile}
               >
                 <button type="button" onClick={() => onPeer(person)} aria-label={`مراسلة ${person.name}`} className="icon-btn">
@@ -98,7 +99,7 @@ export function Friends({ requestsOnly, requests, active, engine, onPeer, onProf
       {!requestsOnly && (
         <>
           {friends.length === 0 && received.length === 0 && (
-            <EmptyNote>لا أصدقاء بعد. افتح ملف أي عضو واضغط «إضافة صديق».</EmptyNote>
+            <EmptyNote>لا أصدقاء بعد. اختر «إضافة أصدقاء» من القائمة ≡ في أعلى يمين الشاشة.</EmptyNote>
           )}
           {list('متصلون الآن', friends.filter(({ id }) => rooms.has(id)), true)}
           {list('غير متصلين', friends.filter(({ id }) => !rooms.has(id)), false)}
