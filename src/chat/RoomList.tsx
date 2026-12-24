@@ -5,16 +5,6 @@ import { canEnter } from '../../shared/rules';
 import type { Me } from '../../shared/types';
 import { RoomIcon } from './RoomIcon';
 
-type Filter = 'all' | 'busy' | RoomGroup;
-
-const FILTERS: { id: Filter; label: string }[] = [
-  { id: 'all', label: 'الكل' },
-  { id: 'busy', label: 'نشطة' },
-  { id: 'public', label: 'عامة' },
-  { id: 'arab', label: 'عربية' },
-  { id: 'world', label: 'دولية' },
-];
-
 interface Props {
   roomId: string;
   me: Me;
@@ -25,23 +15,19 @@ interface Props {
 
 export function RoomList({ roomId, me, counts, onOpen, onLocked }: Props) {
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<Filter>('all');
   const [folded, setFolded] = useState<RoomGroup[]>([]);
 
   const rooms = useMemo(() => {
     const wanted = foldArabic(search);
-    return ROOMS.filter((room) => {
-      if (filter === 'busy' ? !counts[room.id] : filter !== 'all' && room.group !== filter) return false;
-      return !wanted || foldArabic(`${room.name} ${room.aliases ?? ''}`).includes(wanted);
-    });
-  }, [search, filter, counts]);
+    return ROOMS.filter((room) => !wanted || foldArabic(`${room.name} ${room.aliases ?? ''}`).includes(wanted));
+  }, [search]);
 
   // A search shows its matches even inside a folded group.
   const isFolded = (group: RoomGroup) => !search && folded.includes(group);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="space-y-3 p-3">
+      <div className="p-2">
         <div className="relative">
           <Search aria-hidden="true" className="absolute start-3 top-1/2 size-4 -translate-y-1/2 text-dim" />
           <input
@@ -63,29 +49,10 @@ export function RoomList({ roomId, me, counts, onOpen, onLocked }: Props) {
             </button>
           )}
         </div>
-        <div className="flex flex-wrap gap-1" role="group" aria-label="تصفية الغرف">
-          {FILTERS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={filter === id}
-              onClick={() => setFilter(id)}
-              className={`min-h-8 rounded-full border px-2.5 text-sm ${
-                filter === id ? 'border-gold bg-gold-deep text-gold' : 'border-line text-soft hover:bg-raise'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
       </div>
 
       <nav aria-label="الغرف" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pb-4">
-        {rooms.length === 0 && (
-          <p className="px-2 py-6 text-sm text-soft">
-            {search ? 'لا توجد غرفة بهذا الاسم.' : 'لا أحد متصل في الغرف الآن.'}
-          </p>
-        )}
+        {rooms.length === 0 && <p className="px-2 py-6 text-sm text-soft">لا توجد غرفة بهذا الاسم.</p>}
         {ROOM_GROUPS.map((group) => {
           const items = rooms.filter((room) => room.group === group.id);
           if (items.length === 0) return null;
@@ -97,7 +64,7 @@ export function RoomList({ roomId, me, counts, onOpen, onLocked }: Props) {
                   type="button"
                   aria-expanded={!closed}
                   onClick={() => setFolded(closed ? folded.filter((id) => id !== group.id) : [...folded, group.id])}
-                  className="flex min-h-10 w-full items-center gap-2 px-2 text-sm font-medium text-gold"
+                  className="flex min-h-9 w-full items-center gap-2 px-1 text-sm font-medium text-gold"
                 >
                   {group.label}
                   <span className="text-dim">{items.length}</span>
@@ -108,30 +75,28 @@ export function RoomList({ roomId, me, counts, onOpen, onLocked }: Props) {
                 </button>
               </h3>
               {!closed && (
-                <ul>
+                <ul className="grid grid-cols-2 gap-1">
                   {items.map((room) => {
                     const active = room.id === roomId;
                     const locked = !canEnter(me, room);
                     return (
-                      <li key={room.id}>
+                      <li key={room.id} className="min-w-0">
                         <button
                           type="button"
+                          title={room.hint}
                           aria-current={active ? 'page' : undefined}
                           onClick={() => (locked ? onLocked() : onOpen(room.id))}
-                          className={`flex min-h-12 w-full items-center gap-3 rounded-lg px-2 text-start focus-visible:-outline-offset-2 ${
-                            active ? 'bg-teal-deep' : 'hover:bg-raise'
+                          className={`flex h-9 w-full items-center gap-1.5 rounded-lg border px-2 text-start text-sm focus-visible:-outline-offset-2 ${
+                            active ? 'border-teal bg-teal-deep' : 'border-line hover:bg-raise'
                           }`}
                         >
-                          <RoomIcon roomId={room.id} />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate font-medium">{room.name}</span>
-                            {group.id !== 'arab' && <span className="block truncate text-xs text-soft">{room.hint}</span>}
-                          </span>
+                          <RoomIcon roomId={room.id} small />
+                          <span className="min-w-0 flex-1 truncate">{room.name}</span>
                           {locked ? (
-                            <Lock aria-label="مقفلة" className="size-4 text-dim" />
+                            <Lock aria-label="مقفلة" className="size-3.5 shrink-0 text-dim" />
                           ) : (
                             counts[room.id] > 0 && (
-                              <span className="rounded-full bg-raise px-2 text-xs leading-5 text-teal">
+                              <span className="shrink-0 text-xs font-bold text-teal">
                                 {counts[room.id]}
                                 <span className="sr-only"> متصلون</span>
                               </span>

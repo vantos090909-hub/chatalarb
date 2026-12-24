@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Ban, Flag, MessageCircle, UserCheck, UserPlus } from 'lucide-react';
 import { countryName } from '../../shared/countries';
-import { canHaveFriends, ROLE_LABELS, TITLES } from '../../shared/rules';
+import { AWARDS, canAward, canHaveFriends, ROLE_LABELS, TITLES } from '../../shared/rules';
 import type { Room } from '../../shared/rooms';
 import type { Me, Person, PersonProfile } from '../../shared/types';
 import { errorText, get, post } from '../lib/api';
@@ -9,8 +9,9 @@ import { dateText } from '../lib/dates';
 import type { ChatEngine } from '../lib/engine';
 import { Dialog, ErrorLine, useAction } from '../ui/Dialog';
 import { LevelStar } from '../ui/LevelStar';
-import { Flag as CountryFlag, GenderSign, RoomBadge, TitleBadge } from '../ui/PersonName';
+import { Flag as CountryFlag, GenderSign, RoomBadge, sortAwards, TitleBadge } from '../ui/PersonName';
 import { AudioPlayer, PrivateImage } from './Attachment';
+import { AwardPicker } from './Awards';
 import { IgnoreDialog } from './Conversation';
 import { ManageMember } from './ManageMember';
 import { PersonRow } from './PersonRow';
@@ -77,6 +78,16 @@ export function ProfileDialog({ engine, me, person, room, onClose, onMessage, on
             <TitleBadge person={shown} />
             <RoomBadge person={shown} />
           </p>
+          {shown.awards.length > 0 && (
+            <ul aria-label="التيجان والأوسمة" className="mt-1.5 flex flex-wrap gap-1">
+              {sortAwards(shown.awards).map((id) => (
+                <li key={id} className="inline-flex items-center gap-1 rounded-full border border-gold/50 px-2 text-xs leading-6 text-gold">
+                  <span aria-hidden="true">{AWARDS[id].icon}</span>
+                  {AWARDS[id].label}
+                </li>
+              ))}
+            </ul>
+          )}
           {profile?.title && profile.titleEndsAt && (
             <p className="mt-1 text-sm text-soft">
               لقب {TITLES[profile.title].label} حتى {dateText(profile.titleEndsAt)}
@@ -163,6 +174,12 @@ export function ProfileDialog({ engine, me, person, room, onClose, onMessage, on
           )}
 
           <RoomActions engine={engine} me={me} person={profile} room={room} onChanged={load} />
+          {canAward(me, profile) && (
+            <section className="rounded-xl border border-line p-3">
+              <h3 className="mb-2 text-sm font-medium text-gold">التيجان والأوسمة</h3>
+              <AwardPicker person={profile} onChanged={async () => { await load(); engine.poke(); }} />
+            </section>
+          )}
           <ManageMember me={me} profile={profile} onChanged={async () => { await load(); engine.reload(); }} />
 
           {profile.role !== 'guest' && (

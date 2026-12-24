@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Megaphone, Search } from 'lucide-react';
+import { Award, Megaphone, Search } from 'lucide-react';
 import { findRoom, roomLabel } from '../../shared/rooms';
-import { ANNOUNCEMENT_HOURS, ANNOUNCEMENT_MAX, canBroadcast, canManageMembers, CONTACT_MAX } from '../../shared/rules';
+import { ANNOUNCEMENT_HOURS, ANNOUNCEMENT_MAX, canBroadcast, canGiveAwards, canManageMembers, CONTACT_MAX } from '../../shared/rules';
 import type { Announcement, ContactMessage, Me, Person, Report } from '../../shared/types';
 import { errorText, get, post } from '../lib/api';
 import type { ChatEngine, ChatState } from '../lib/engine';
@@ -10,6 +10,7 @@ import { ErrorLine, useAction } from '../ui/Dialog';
 import { OperationsLog } from './OperationsLog';
 import { BannedTerms, EntryLook, RadioStations, SubscriptionList } from './OwnerTools';
 import { Attachment } from './Attachment';
+import { AwardsPanel } from './Awards';
 import { EmptyNote, PersonRow } from './PersonRow';
 
 const WHEN = new Intl.DateTimeFormat('ar-u-nu-latn', { day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit' });
@@ -23,13 +24,14 @@ interface Props {
   paused: boolean;
 }
 
-type Section = 'reports' | 'contacts' | 'entry' | 'radio' | 'announce' | 'members' | 'subscriptions' | 'log' | 'terms';
+type Section = 'reports' | 'awards' | 'contacts' | 'entry' | 'radio' | 'announce' | 'members' | 'subscriptions' | 'log' | 'terms';
 
-/** Reports for all staff, announcements for administrators, and everything else for the owner. */
+/** Reports for all staff, awards and announcements for administrators, and everything else for the owner. */
 export function AdminPanel({ engine, state, me, onProfile, paused }: Props) {
   const [section, setSection] = useState<Section>('reports');
-  const sections: { id: Section; label: string }[] = [
+  const sections: { id: Section; label: string; icon?: typeof Award }[] = [
     { id: 'reports', label: state.openReports ? `البلاغات (${state.openReports})` : 'البلاغات' },
+    ...(canGiveAwards(me.role) ? [{ id: 'awards' as const, label: 'التيجان والأوسمة', icon: Award }] : []),
     ...(canBroadcast(me.role) ? [{ id: 'announce' as const, label: 'إشعار عام' }] : []),
     ...(canManageMembers(me.role)
       ? [
@@ -48,22 +50,24 @@ export function AdminPanel({ engine, state, me, onProfile, paused }: Props) {
     <div className="pb-4">
       {sections.length > 1 && (
         <div role="group" aria-label="أقسام الإدارة" className="flex flex-wrap gap-1 px-1 pb-3 pt-1">
-          {sections.map(({ id, label }) => (
+          {sections.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
               type="button"
               aria-pressed={section === id}
               onClick={() => setSection(id)}
-              className={`min-h-9 rounded-full border px-3 text-sm ${
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-full border px-3 text-sm ${
                 section === id ? 'border-gold bg-gold-deep text-gold' : 'border-line text-soft hover:bg-raise'
               }`}
             >
+              {Icon && <Icon aria-hidden="true" className="size-4" />}
               {label}
             </button>
           ))}
         </div>
       )}
       {section === 'reports' && <Reports engine={engine} count={state.openReports} onProfile={onProfile} />}
+      {section === 'awards' && <AwardsPanel engine={engine} me={me} paused={paused} />}
       {section === 'announce' && <Announce engine={engine} current={state.announcement} />}
       {section === 'members' && <Members onProfile={onProfile} paused={paused} />}
       {section === 'subscriptions' && <SubscriptionList onProfile={onProfile} paused={paused} />}

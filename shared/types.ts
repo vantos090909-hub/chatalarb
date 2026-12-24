@@ -1,5 +1,7 @@
 export type Role = 'guest' | 'member' | 'vip' | 'moderator' | 'admin' | 'owner';
 export type Title = 'king' | 'queen' | 'prince' | 'princess' | 'sultan' | 'sheikh' | 'sheikha';
+export type Award =
+  | 'crown' | 'gem' | 'lion' | 'eagle' | 'trophy' | 'medal' | 'star' | 'flame' | 'horse' | 'swords' | 'moon' | 'rose';
 export type MessageKind = 'text' | 'image' | 'video' | 'audio';
 export type MediaPurpose = 'dm' | 'room' | 'song' | 'story' | 'avatar' | 'backdrop';
 export type FriendState = 'none' | 'friends' | 'sent' | 'received';
@@ -14,6 +16,8 @@ export interface Person {
   role: Role;
   /** A royal title in force now. */
   title: Title | null;
+  /** Crowns and medals shown beside the name, for members and guests alike. */
+  awards: Award[];
   /** The level is the points balance: 10 points is level 10. */
   points: number;
   online?: boolean;
@@ -166,7 +170,7 @@ export interface Star {
 }
 
 export type OperationKind =
-  | 'welcome' | 'grant' | 'gift' | 'rename' | 'rank' | 'rankEnded' | 'title' | 'titleEnded' | 'rent' | 'rentEnded';
+  | 'welcome' | 'grant' | 'gift' | 'rename' | 'rank' | 'rankEnded' | 'title' | 'titleEnded' | 'award' | 'awardEnded' | 'rent' | 'rentEnded';
 
 export interface Operation {
   id: string;
@@ -178,6 +182,7 @@ export interface Operation {
   balance: number | null;
   role: Role | null;
   title: Title | null;
+  award: Award | null;
   until: string | null;
   createdAt: string;
 }
@@ -192,6 +197,7 @@ export interface Notice {
   delta: number;
   role: Role | null;
   title: Title | null;
+  award: Award | null;
   until: string | null;
   createdAt: string;
   unread: boolean;

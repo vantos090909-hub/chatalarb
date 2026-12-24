@@ -1,4 +1,4 @@
-import type { MediaPurpose, MessageKind, Role, Title } from './types.js';
+import type { Award, MediaPurpose, MessageKind, Role, Title } from './types.js';
 import type { Room } from './rooms.js';
 
 export const NEW_MEMBER_POINTS = 5;
@@ -101,6 +101,22 @@ export const TITLES: Record<Title, { label: string; definite: string }> = {
   sheikha: { label: 'شيخة', definite: 'الشيخة' },
 };
 
+/** Honours for anyone, guests included. They are only for show: no privileges come with them. */
+export const AWARDS: Record<Award, { label: string; icon: string }> = {
+  crown: { label: 'تاج', icon: '👑' },
+  gem: { label: 'ماسة', icon: '💎' },
+  lion: { label: 'أسد', icon: '🦁' },
+  eagle: { label: 'نسر', icon: '🦅' },
+  trophy: { label: 'كأس', icon: '🏆' },
+  medal: { label: 'وسام', icon: '🎖️' },
+  star: { label: 'نجمة', icon: '⭐' },
+  flame: { label: 'شعلة', icon: '🔥' },
+  horse: { label: 'حصان', icon: '🐎' },
+  swords: { label: 'سيفان', icon: '⚔️' },
+  moon: { label: 'هلال', icon: '🌙' },
+  rose: { label: 'وردة', icon: '🌹' },
+};
+
 const RANK: Record<Role, number> = { guest: 0, member: 1, vip: 2, moderator: 3, admin: 4, owner: 5 };
 
 interface Ranked {
@@ -151,6 +167,11 @@ export const canHaveFriends = (person: Standing) =>
   isPrivileged(person) || (person.role !== 'guest' && person.points >= FRIENDS_LEVEL);
 export const canUseColors = (role: Role) => role !== 'guest';
 export const canBroadcast = (role: Role) => RANK[role] >= RANK.admin;
+/** The owner and administrators give awards. */
+export const canGiveAwards = (role: Role) => RANK[role] >= RANK.admin;
+/** An administrator's awards go downwards only, so nobody but the owner touches the owner's. */
+export const canAward = (actor: { role: Role }, target: { role: Role }) =>
+  actor.role === 'owner' || (canGiveAwards(actor.role) && RANK[actor.role] > RANK[target.role]);
 /** Only the owner manages points and ranks. */
 export const canManageMembers = (role: Role) => role === 'owner';
 export const canChangePoints = (actor: { role: Role }, target: { role: Role }) =>

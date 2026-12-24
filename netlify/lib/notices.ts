@@ -13,11 +13,11 @@ const iso = (value: string | Date) => new Date(value).toISOString();
 
 /** Every notice for one person: their own rows, and what others did to their points, rank and rooms. */
 const noticesOf = (id: string) => sql`(
-  select n.id, n.kind, n.actor_id, n.room_id, n.body, 0 as delta, null::text as role, null::text as title,
+  select n.id, n.kind, n.actor_id, n.room_id, n.body, 0 as delta, null::text as role, null::text as title, null::text as award,
     null::timestamptz as until, n.created_at
   from notices n where n.person_id = ${id}::uuid
   union all
-  select o.id, o.kind, o.actor_id, o.room_id, '', o.delta, o.role, o.title, o.until, o.created_at
+  select o.id, o.kind, o.actor_id, o.room_id, '', o.delta, o.role, o.title, o.award, o.until, o.created_at
   from operations o
   where o.target_id = ${id}::uuid and o.actor_id is distinct from ${id}::uuid and o.kind not in ('welcome', 'rename')
 )`;
@@ -31,6 +31,7 @@ interface NoticeRow {
   delta: number;
   role: Notice['role'];
   title: Notice['title'];
+  award: Notice['award'];
   until: string | Date | null;
   created_at: string | Date;
   unread: boolean;
@@ -50,6 +51,7 @@ async function newest(id: string, limit: number): Promise<Notice[]> {
     delta: row.delta,
     role: row.role,
     title: row.title,
+    award: row.award,
     until: row.until && iso(row.until),
     createdAt: iso(row.created_at),
     unread: row.unread,

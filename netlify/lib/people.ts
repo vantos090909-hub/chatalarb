@@ -27,7 +27,7 @@ import { ONLINE, PERSON } from './private.js';
 import { allowed, isBanned } from './terms.js';
 
 /** Runs a query that selects only PERSON. */
-const queryPeople = async (statement: SQL): Promise<Person[]> =>
+export const queryPeople = async (statement: SQL): Promise<Person[]> =>
   (await query<{ person: Person }>(statement)).map((row) => row.person);
 
 const isNameTaken = (error: unknown): boolean => {
@@ -276,7 +276,7 @@ export async function changeIgnore(me: PersonRow, body: Record<string, unknown>)
   return json({ ignored: body.on === true });
 }
 
-const nameLike = (search: string) => `%${foldArabic(search).slice(0, 30).replace(/[\\%_]/g, '\\$&')}%`;
+export const nameLike = (search: string) => `%${foldArabic(search).slice(0, 30).replace(/[\\%_]/g, '\\$&')}%`;
 
 /** Finds people by name, gender, country, how long they have been members, and the room they are in now. */
 export async function findPeople(me: PersonRow, params: URLSearchParams): Promise<Response> {

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { AtSign, Coins, Crown, KeyRound, Mail, UserRoundCheck } from 'lucide-react';
+import { AtSign, Award, Coins, Crown, KeyRound, Mail, UserRoundCheck } from 'lucide-react';
 import type { Notice } from '../../shared/types';
 import { momentText } from '../lib/dates';
 import { noticeText } from '../lib/notices';
@@ -17,6 +17,8 @@ const ICONS: Record<Notice['kind'], typeof Mail> = {
   rankEnded: Crown,
   title: Crown,
   titleEnded: Crown,
+  award: Award,
+  awardEnded: Award,
   rent: KeyRound,
   rentEnded: KeyRound,
 };

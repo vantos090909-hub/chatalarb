@@ -6,7 +6,7 @@ import type { Me, Message, Person } from '../../shared/types';
 import type { ChatEngine, Outgoing } from '../lib/engine';
 import { ConfirmDialog } from '../ui/Dialog';
 import { LevelStar } from '../ui/LevelStar';
-import { PersonName, RoomBadge, TitleBadge } from '../ui/PersonName';
+import { AwardIcons, PersonName, RoomBadge, TitleBadge } from '../ui/PersonName';
 import { Attachment } from './Attachment';
 import { isBigEmoji } from './emoji';
 
@@ -197,6 +197,7 @@ function Bubble({ message, sending, mine, calling, first, isPrivate, selected, o
         {first && !isPrivate && (
           <button type="button" onClick={() => onPerson(sender)} className="mb-1 flex max-w-full items-center gap-2 text-sm">
             <PersonName person={sender} className="font-bold" />
+            <AwardIcons person={sender} />
             {sender.role !== 'member' && <span className="shrink-0 text-xs text-soft">{ROLE_LABELS[sender.role]}</span>}
             <TitleBadge person={sender} />
             <RoomBadge person={sender} />
